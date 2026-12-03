@@ -488,6 +488,7 @@ GameObject:
   - component: {fileID: 6023685511512769754}
   - component: {fileID: 2414708714524175836}
   - component: {fileID: 5213228890002090840}
+  - component: {fileID: 8373535699748036258}
   m_Layer: 0
   m_Name: Player
   m_TagString: Untagged
@@ -868,6 +869,7 @@ MonoBehaviour:
   - {fileID: 7762463860087191375, guid: d21032d7938d5a243b03f6a72181d474, type: 3}
   - {fileID: 7950513802510845769, guid: 5a02f35f584d8bc4691247c74c831a4e, type: 3}
   - {fileID: 9131431577198503788, guid: 43af9ba26d9adc44696fed066b6b0c49, type: 3}
+  - {fileID: 6994909582147319362, guid: feb7e805b0bf7f84c9f4bd49acdeb5dd, type: 3}
 --- !u!114 &2414708714524175836
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -893,6 +895,19 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: b5099b972612c8c4f96d48a55d616148, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::TutorialPlayer
+  ShowTopMostFoldoutHeaderGroup: 1
+--- !u!114 &8373535699748036258
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 5609473994145479150}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 11e6c905f1ad8514f9e4c8251fcef09f, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerGameplay
   ShowTopMostFoldoutHeaderGroup: 1
 --- !u!1 &5706641278725112584
 GameObject:
