@@ -491,6 +491,7 @@ GameObject:
   - component: {fileID: 2496321276239698265}
   - component: {fileID: 5080982199364043978}
   - component: {fileID: 6393196847348246135}
+  - component: {fileID: 8655675533830112608}
   m_Layer: 0
   m_Name: Player
   m_TagString: Untagged
@@ -873,6 +874,7 @@ MonoBehaviour:
   - {fileID: 7762463860087191375, guid: d21032d7938d5a243b03f6a72181d474, type: 3}
   - {fileID: 7950513802510845769, guid: 5a02f35f584d8bc4691247c74c831a4e, type: 3}
   - {fileID: 9131431577198503788, guid: 43af9ba26d9adc44696fed066b6b0c49, type: 3}
+  - {fileID: 1555613718275953173, guid: aeb0b68694665b641ae9efa09ae348e9, type: 3}
 --- !u!114 &2414708714524175836
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -951,7 +953,22 @@ MonoBehaviour:
   witnessPenalty: 0.35
   chaseTimeout: 9
   arriveRadius: 0.55
-  turnSpeed: 480
+  mimicry: 0.65
+  criticalMovesPerPossession: 1
+  quietSlipsPerPossession: 4
+--- !u!114 &8655675533830112608
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 5609473994145479150}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 11e6c905f1ad8514f9e4c8251fcef09f, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerGameplay
+  ShowTopMostFoldoutHeaderGroup: 1
 --- !u!1 &5706641278725112584
 GameObject:
   m_ObjectHideFlags: 0

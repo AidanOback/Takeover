@@ -46,6 +46,13 @@ public abstract class SabotageHook : MonoBehaviour
     // True while the team needs someone here (the AI volunteers, which builds trust).
     public virtual bool TeamNeedsOperator => false;
 
+    // False when a body at this spot can't get to the mechanic right now (it's across a bridge that is down).
+    public virtual bool ReachableFrom(Vector3 feet) => true;
+
+    // Called every frame while the AI's body is on the mechanic and holding it. Mechanics that need
+    // more than standing there (hold E on a crank) send their "hold" from here.
+    public virtual void Operate(ulong aiClientId) { }
+
     // 0..1: how likely releasing right now kills someone other than the AI's body.
     public abstract float DangerIfReleased(ulong aiClientId);
 

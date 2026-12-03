@@ -1,14 +1,16 @@
 using UnityEditor;
 using UnityEditor.SceneManagement;
 
-// Pressing Play always starts from SampleScene (it holds the NetworkManager and Host/Join buttons),
-// whatever scene is open for editing. Unity reopens the edited scene after Play Mode.
-// Turn it off with Takeover/Always play from SampleScene. The setting is per machine.
+// Pressing Play always starts the game from its front door, whatever scene is open for editing:
+// the Title scene (Host / Join), or SampleScene with the old test buttons if the Title scene hasn't
+// been built yet. Unity reopens the edited scene after Play Mode.
+// Turn it off with Takeover/Always play from the title screen. The setting is per machine.
 [InitializeOnLoad]
 public static class PlayFromStartScene
 {
-    private const string StartScenePath = "Assets/Scenes/SampleScene.unity";
-    private const string MenuPath = "Takeover/Always play from SampleScene";
+    private const string TitlePath = "Assets/Scenes/Title.unity";
+    private const string LobbyPath = "Assets/Scenes/SampleScene.unity";
+    private const string MenuPath = "Takeover/Always play from the title screen";
     private const string PrefKey = "Takeover.PlayFromStartScene";
 
     static PlayFromStartScene()
@@ -43,6 +45,12 @@ public static class PlayFromStartScene
 
     private static void Apply()
     {
-        EditorSceneManager.playModeStartScene = Enabled ? AssetDatabase.LoadAssetAtPath<SceneAsset>(StartScenePath) : null;
+        SceneAsset start = null;
+        if (Enabled)
+        {
+            start = AssetDatabase.LoadAssetAtPath<SceneAsset>(TitlePath);
+            if (start == null) start = AssetDatabase.LoadAssetAtPath<SceneAsset>(LobbyPath);
+        }
+        EditorSceneManager.playModeStartScene = start;
     }
 }

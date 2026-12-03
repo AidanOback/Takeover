@@ -16,6 +16,33 @@ public static class TeamDirector
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStatics() { lastHits.Clear(); lastDeath.Clear(); TeamResets = 0; }
 
+    // Level 1: Derek's Level1Course finds the deaths and asks here whether the whole team resets.
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+    private static void HookCourseDeaths() => PlayerDeaths.OverrideRespawn = OnCourseDeath;
+
+    // Returns true when the team reset replaces the default "respawn only that player".
+    // Level1Course has already taken the life and shown the death.
+    private static bool OnCourseDeath(ulong client, PlayerDeaths.Cause cause)
+    {
+        var possession = PossessionManager.Instance;
+        var course = Level1Course.Instance;
+        if (possession == null || course == null) return false;
+        bool possessed = possession.Phase.Value == PossessionManager.PossessionPhase.Active;
+        ulong ai = possession.PossessedClientId.Value;
+        bool pushedByAI = lastHits.TryGetValue(client, out var hit) && hit.attacker == ai && Time.time - hit.time < 4f;
+        lastHits.Remove(client);
+        // Nobody possessed, or the AI's own body fell: only that body respawns.
+        if (!possessed || client == ai) return false;
+        TeamResets++;
+        string name = NameOf(client);
+        possession.AnnounceRpc(pushedByAI
+            ? name + " was pushed to their death. The AI wins this round."
+            : name + " died while someone was possessed. The AI wins this round.", 4.5f, 2);
+        course.RespawnEveryone();
+        possession.OnTeamReset();
+        return true;
+    }
+
     public static void ResetForLevel()
     {
         lastHits.Clear();

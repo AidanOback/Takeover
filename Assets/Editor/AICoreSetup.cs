@@ -127,7 +127,7 @@ public static class AICoreSetup
         var box = go.AddComponent<BoxCollider>();
         box.isTrigger = true;
         box.size = size;
-        go.AddComponent<Checkpoint>().index = index;
+        go.AddComponent<LevelCheckpoint>().index = index;
     }
 
     private static Material Material(string name, Color color, Color? emission = null)

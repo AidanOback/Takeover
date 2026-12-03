@@ -4,6 +4,8 @@ using UnityEngine;
 // One per level scene (not the tutorial). Holds the respawn points in course order,
 // the height below which a player counts as dead, and the level's finish.
 // A level without one falls back to SpawnPoint1..8 and a kill height of -20.
+// Level 1 has Derek's Level1Course instead; the static helpers here read from it, so the AI
+// asks the same questions in every level.
 public sealed class LevelRules : MonoBehaviour
 {
     public static LevelRules Current { get; private set; }
@@ -23,7 +25,24 @@ public sealed class LevelRules : MonoBehaviour
     private void OnDestroy() { if (Current == this) Current = null; }
 
     public static float KillHeight => Current != null ? Current.killHeight :
+        Level1Course.Instance != null ? Level1Course.Instance.lavaSurfaceY + 0.3f :
         TutorialCourse.Instance != null ? TutorialCourse.Instance.fallResetY : FallbackKillHeight;
+
+    // The team's furthest checkpoint, whichever system owns it in this level.
+    public static int TeamCheckpoint
+    {
+        get
+        {
+            var course = Level1Course.Instance;
+            if (course != null && course.IsSpawned) return course.TeamCheckpoint.Value;
+            return PossessionManager.Instance != null ? PossessionManager.Instance.TeamCheckpoint.Value : 0;
+        }
+    }
+
+    // True once the level is over (won or lost): no more possessions, and the AI has nothing to do.
+    public static bool LevelFinished => Level1Course.Instance != null && Level1Course.Instance.Finished;
+
+    public static bool TryGetProgressTarget(out Vector3 target) => TryGetProgressTarget(TeamCheckpoint, out target);
 
     public static Vector3 SpawnPosition(int checkpoint, ulong client, out Quaternion rotation)
     {
@@ -53,6 +72,20 @@ public sealed class LevelRules : MonoBehaviour
     {
         target = default;
         var rules = Current;
+        var level = Level1Course.Instance;
+        if (rules == null && level != null)
+        {
+            // Derek's Level 1: the next checkpoint's spawn point, then the finish pad.
+            if (level.checkpoints != null && checkpoint + 1 < level.checkpoints.Length)
+            {
+                var next = level.checkpoints[checkpoint + 1];
+                if (next != null && next.spawn != null) { target = next.spawn.position + Vector3.down * PivotHeight; return true; }
+            }
+            if (level.finishArea == null) return false;
+            var pad = level.finishArea.bounds;
+            target = new Vector3(pad.center.x, pad.min.y, pad.center.z);
+            return true;
+        }
         if (rules == null)
         {
             // Tutorial: head for the possession landing until the path opens, then the exit.
@@ -70,5 +103,5 @@ public sealed class LevelRules : MonoBehaviour
         return false;
     }
 
-    public static IEnumerable<Checkpoint> Checkpoints => Checkpoint.All;
+    public static IEnumerable<LevelCheckpoint> Checkpoints => LevelCheckpoint.All;
 }

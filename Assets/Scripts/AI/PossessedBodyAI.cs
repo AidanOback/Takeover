@@ -73,6 +73,7 @@ public sealed class PossessedBodyAI : NetworkBehaviour, IBodyInputSource
     public int QuietSlips => quietSlips;
     public int CriticalMoves => criticalMoves;
     public string HoldStateText => hook != null ? hook.name + " " + holdState : "";
+    public float HookDanger => hook != null ? hook.DangerIfReleased(OwnerClientId) : 0f;
     public float MotorYaw => motor != null ? motor.Yaw : transform.eulerAngles.y;
     public static bool ShowDebug;
 
@@ -120,7 +121,7 @@ public sealed class PossessedBodyAI : NetworkBehaviour, IBodyInputSource
     private readonly List<PathStep> path = new List<PathStep>();
     private int pathIndex;
     private Vector3 pathGoal;
-    private float nextReplan, stuckSince, bestNextDistance;
+    private float nextReplan, stuckSince, bestNextDistance, runUpUntil, jumpAt;
     private bool pathFailed;
 
     private float possessedSince = -1f, nextSabotageAt, stunnedUntil, chaseStarted, nextSense, nextScore, bearingsUntil;
@@ -713,6 +714,9 @@ public sealed class PossessedBodyAI : NetworkBehaviour, IBodyInputSource
 
     private bool PickTarget()
     {
+        // Holding something a teammate's life depends on: letting go is quicker and surer than a push,
+        // so that decision belongs to the team task.
+        if (hook != null && holdState == HoldState.Hold && hook.DangerIfReleased(OwnerClientId) > 0f) { target = null; return false; }
         float threshold = Threshold + (hook != null ? 0.3f : 0f);
         Mate best = null;
         foreach (var m in mates)
@@ -769,10 +773,10 @@ public sealed class PossessedBodyAI : NetworkBehaviour, IBodyInputSource
         if (hook != null && hook.Available) return true;
         hook = null;
         if (Time.time < hookCooldownUntil) return false;
-        float best = 30f;
+        float best = 45f;   // far enough to see the plate at the other end of a bridge
         foreach (var candidate in SabotageHook.All)
         {
-            if (!candidate.Available || !candidate.TeamNeedsOperator || ClaimedByMate(candidate)) continue;
+            if (!candidate.Available || !candidate.TeamNeedsOperator || !candidate.ReachableFrom(Body) || ClaimedByMate(candidate)) continue;
             float d = Vector3.Distance(Body, candidate.OperatePosition);
             if (d < best) { best = d; hook = candidate; }
         }
@@ -830,7 +834,7 @@ public sealed class PossessedBodyAI : NetworkBehaviour, IBodyInputSource
         if (holdState == HoldState.Hold && !onIt) holdState = HoldState.Return;
         if (holdState != HoldState.Hold)
         {
-            if (holdState == HoldState.Approach && ClaimedByMate(hook)) { hook = null; return BTStatus.Failure; }
+            if (holdState == HoldState.Approach && (ClaimedByMate(hook) || !hook.ReachableFrom(Body))) { hook = null; return BTStatus.Failure; }
             if (!secure)
             {
                 // Not getting any closer (something in the way): stop looking around, path there, hop.
@@ -858,8 +862,9 @@ public sealed class PossessedBodyAI : NetworkBehaviour, IBodyInputSource
         approachBest = float.MaxValue;
         approachSince = now;
 
-        // On it. A good teammate stays put, so it does too.
+        // On it. A good teammate stays put, so it does too (and keeps E held on a crank).
         freedom = Freedom.InPlace;
+        hook.Operate(OwnerClientId);
         if (!secure) motor.Tap(spot - Body, toSpot);   // near the edge: a little tap back in
 
         // Someone stepped onto this plate while another one is still empty: "notice" after a moment and move over.
@@ -910,7 +915,7 @@ public sealed class PossessedBodyAI : NetworkBehaviour, IBodyInputSource
         float bestDistance = 20f;
         foreach (var candidate in SabotageHook.All)
         {
-            if (candidate == hook || !candidate.Available || !candidate.TeamNeedsOperator || ClaimedByMate(candidate)) continue;
+            if (candidate == hook || !candidate.Available || !candidate.TeamNeedsOperator || !candidate.ReachableFrom(Body) || ClaimedByMate(candidate)) continue;
             float d = Flat(Body, candidate.OperatePosition);
             if (d < bestDistance) { bestDistance = d; best = candidate; }
         }
@@ -1110,6 +1115,8 @@ public sealed class PossessedBodyAI : NetworkBehaviour, IBodyInputSource
                 if (SafeStandingSpot(spot)) idleSpot = spot;
             }
         }
+        // On a moving platform, or the floor there is gone (a bridge dropped): stay where it stands.
+        if (graph != null && graph.RidingNode(Body) != null || !SafeFloorAt(idleSpot)) idleSpot = Body;
         // Keys are relative to where it is looking, so this comes out as a strafe or a step back.
         float off = Flat(Body, idleSpot);
         if (off > 1.2f) motor.Move(idleSpot - Body, false);
@@ -1129,8 +1136,7 @@ public sealed class PossessedBodyAI : NetworkBehaviour, IBodyInputSource
 
     private BTStatus Progress()
     {
-        int checkpoint = PossessionManager.Instance != null ? PossessionManager.Instance.TeamCheckpoint.Value : 0;
-        if (LevelRules.TryGetProgressTarget(checkpoint, out var goal) && MoveTo(goal, style.sprintFraction > 0.35f))
+        if (LevelRules.TryGetProgressTarget(out var goal) && MoveTo(goal, style.sprintFraction > 0.35f))
             IdleLook(false);
         return BTStatus.Running;
     }
@@ -1138,8 +1144,7 @@ public sealed class PossessedBodyAI : NetworkBehaviour, IBodyInputSource
     // The teammate furthest along the course (closest to the next checkpoint), else the nearest.
     private Mate Leader()
     {
-        int checkpoint = PossessionManager.Instance != null ? PossessionManager.Instance.TeamCheckpoint.Value : 0;
-        bool hasGoal = LevelRules.TryGetProgressTarget(checkpoint, out var goal);
+        bool hasGoal = LevelRules.TryGetProgressTarget(out var goal);
         Mate best = mates[0];
         float bestValue = float.MaxValue;
         foreach (var m in mates)
@@ -1183,8 +1188,7 @@ public sealed class PossessedBodyAI : NetworkBehaviour, IBodyInputSource
             point = course.finishSurface.bounds.center;
             return true;
         }
-        int checkpoint = PossessionManager.Instance != null ? PossessionManager.Instance.TeamCheckpoint.Value : 0;
-        return LevelRules.TryGetProgressTarget(checkpoint, out point);
+        return LevelRules.TryGetProgressTarget(out point);
     }
 
     // ---- Looking around ----
@@ -1257,11 +1261,21 @@ public sealed class PossessedBodyAI : NetworkBehaviour, IBodyInputSource
         }
         if (pathFailed || path.Count == 0)
         {
-            // No route: head straight for it and hop if blocked.
+            // No route (a bridge is down, or the goal is somewhere it can't get to): head straight for it
+            // as far as the floor goes and wait there, hopping if something small is in the way.
+            Vector3 toGoal = goal - Body; toGoal.y = 0f;
+            float d = toGoal.magnitude;
+            if (d < 0.05f) return true;
+            Vector3 heading = toGoal / d;
+            if (!SafeFloorAt(Body + heading * 0.9f) || !SafeFloorAt(Body + heading * 1.7f))
+            {
+                LookAtPoint(goal + Vector3.up * 1.5f);
+                stuckSince = Time.time;
+                return false;
+            }
             Steer(goal, hurry);
-            float d = Flat(Body, goal);
             if (d < bestNextDistance - 0.25f) { bestNextDistance = d; stuckSince = Time.time; }
-            else if (Time.time - stuckSince > 1f && movement.IsGrounded) { motor.RequestJump(); stuckSince = Time.time; }
+            else if (Time.time - stuckSince > 1f && movement.IsGrounded && SafeAround(1.2f)) { motor.RequestJump(); stuckSince = Time.time; }
             return d < arriveRadius;
         }
         return FollowPath(hurry);
@@ -1282,6 +1296,9 @@ public sealed class PossessedBodyAI : NetworkBehaviour, IBodyInputSource
         }
 
         var next = path[pathIndex + 1];
+        var fromNode = graph.nodes[path[pathIndex].node];
+        var toNode = graph.nodes[next.node];
+        if (fromNode.platform != null || toNode.platform != null) return RidePlatform(fromNode, toNode);
         Vector3 from = Node(pathIndex), to = Node(pathIndex + 1);
         Steer(to, hurry || next.arriveBy == EdgeKind.Jump);
 
@@ -1331,6 +1348,76 @@ public sealed class PossessedBodyAI : NetworkBehaviour, IBodyInputSource
     }
 
     private Vector3 Node(int index) => graph.nodes[path[index].node].position;
+
+    // Jumps onto and off a moving platform are timed: wait where a person would, watch it come,
+    // and go when the landing will be within reach.
+    private bool RidePlatform(GraphNode fromNode, GraphNode toNode)
+    {
+        bool grounded = movement.IsGrounded;
+        if (toNode.platform != null && fromNode.platform == null)
+        {
+            // Getting on.
+            if (grounded && PlatformGraph.OnTop(toNode, Body)) { NextStep(); return false; }
+            if (!grounded)
+            {
+                Steer(PlatformGraph.TopPointNear(toNode, Body, 0.2f), true);
+                return false;
+            }
+            // Wait at the ledge and watch it. Aim at where it will be when the jump comes down.
+            Vector3 landing = PlatformGraph.TopPointNear(toNode, Body, 0.6f);
+            motor.LookAt(Eye, landing + Vector3.up * 0.8f);
+            Vector3 aim = landing - Body; aim.y = 0f;
+            if (TimedJump(aim, landing.y - Body.y, Flat(Body, fromNode.position) < 0.9f)) return false;
+            if (Flat(Body, fromNode.position) > 0.4f) Steer(fromNode.position, false);
+            return false;
+        }
+
+        // On it (or just jumped off it), heading for a ledge.
+        Vector3 goal = toNode.position;
+        bool riding = grounded && PlatformGraph.OnTop(fromNode, Body);
+        if (!riding)
+        {
+            if (!grounded) Steer(goal, true);
+            else if (Flat(Body, goal) < 1.1f && Mathf.Abs(Body.y - goal.y) < 1f) NextStep();
+            else nextReplan = 0f;   // came down somewhere else
+            return false;
+        }
+        // Stand on the side nearest the ledge until it comes within reach.
+        Vector3 wait = PlatformGraph.TopPointNear(fromNode, goal);
+        float off = Flat(Body, wait);
+        motor.LookAt(Eye, goal + Vector3.up * 0.8f);
+        Vector3 jump = goal - Body; jump.y = 0f;
+        if (TimedJump(jump, goal.y - Body.y, off < 0.9f)) return false;
+        if (off > 0.3f) motor.Tap(wait - Body, off);
+        return false;
+    }
+
+    // A jump that has to be timed. Once the landing is within reach and it is facing the right way, it
+    // takes a short run-up and jumps at the edge. True while the run-up or the jump is under way.
+    private bool TimedJump(Vector3 aim, float rise, bool inPlace)
+    {
+        stuckSince = Time.time;
+        float now = Time.time;
+        if (now < runUpUntil)
+        {
+            motor.Move(aim, true);
+            if (now >= jumpAt || !GroundAhead(aim)) motor.RequestJump();
+            return true;
+        }
+        float limit = PlatformGraph.MaxJumpDistance(movement.JumpVelocity, movement.gravity, movement.sprintSpeed, rise) * PlatformGraph.MovingJumpReach;
+        if (!inPlace || aim.magnitude > limit || aim.magnitude < 0.5f || motor.FacingError(aim) > 16f) return false;
+        jumpAt = now + 0.16f;
+        runUpUntil = now + 0.45f;
+        motor.Move(aim, true);
+        return true;
+    }
+
+    private void NextStep()
+    {
+        pathIndex++;
+        bestNextDistance = float.MaxValue;
+        stuckSince = Time.time;
+    }
 
     private void Steer(Vector3 goal, bool hurry)
     {
@@ -1432,8 +1519,8 @@ public sealed class PossessedBodyAI : NetworkBehaviour, IBodyInputSource
             style.hopsPerMinute, style.spinsPerMinute, style.personalSpace);
         text.AppendFormat("Hands: keys {0}{1}{2}\n", motor.KeysText, motor.Sprint ? " + sprint" : "", motor.Busy ? "   gesture: " + motor.ProgramName : "");
         if (hook != null)
-            text.AppendFormat("Team task: {0} ({1})   quiet step-offs {2}/{3}   critical {4}/{5}   watched by {6}\n",
-                hook.name, holdState, quietSlips, quietSlipsPerPossession, criticalMoves, criticalMovesPerPossession, Watchers(Body, 40f));
+            text.AppendFormat("Team task: {0} ({1})   quiet step-offs {2}/{3}   critical {4}/{5}   watched by {6}   danger if released {7:0.0}\n",
+                hook.name, holdState, quietSlips, quietSlipsPerPossession, criticalMoves, criticalMovesPerPossession, Watchers(Body, 40f), HookDanger);
         if (!string.IsNullOrEmpty(LastReaction))
             text.AppendFormat("Last reaction: {0} ({1:0.0}s ago)\n", LastReaction, Time.time - LastReactionTime);
         if (!string.IsNullOrEmpty(LastSabotage))

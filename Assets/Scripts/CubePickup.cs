@@ -4,7 +4,7 @@ using UnityEngine;
 [RequireComponent(typeof(NetworkObject))]
 public class CubePickup : NetworkBehaviour
 {
-    [Range(1, 5)] public byte itemId = 1;
+    [Range(1, 6)] public byte itemId = 1;
     public override void OnNetworkSpawn() => SetVisible(true);
     public override void OnNetworkDespawn() => SetVisible(false);
     private void SetVisible(bool visible)

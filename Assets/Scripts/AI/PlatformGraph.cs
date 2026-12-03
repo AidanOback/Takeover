@@ -18,7 +18,9 @@ namespace Takeover.AI
         public Vector3 position;     // standing point on top of a surface
         public Collider surface;
         public bool edge;            // at least one horizontal neighbour is missing (a ledge)
+        public MovingPlatform platform;  // set for the one node that rides a moving platform; its position is kept current
         public readonly List<GraphEdge> edges = new List<GraphEdge>(8);
+        // False while the surface is switched off (a bridge plank that is down).
         public bool Usable => surface != null && surface.enabled && surface.gameObject.activeInHierarchy;
     }
 
@@ -26,10 +28,25 @@ namespace Takeover.AI
     // Nodes are standable points on a grid; edges are walks, drops off ledges and jumps across gaps.
     // A jump edge is added only when the player's own jump physics can make it and the arc is clear.
     // NavMesh can't cross gaps between platforms without hand-placed links, which is why this exists.
+    //
+    // Things that change while a level runs:
+    //   - Bridge planks that come and go (CoopBridge) are mapped as if they were up. Their nodes are only
+    //     usable while the plank is there, so a path crosses a bridge only while it exists.
+    //   - A moving platform (MovingPlatform) is one node that travels with it, joined by jump edges to every
+    //     ledge it passes close to. The AI waits for it to come within reach before jumping on or off.
+    //   - Level 1's gate: the map is rebuilt once it has opened.
     public sealed class PlatformGraph
     {
         public static PlatformGraph Current { get; private set; }
         private static bool dirty = true;
+        private static int builtVersion;
+        // How much of the theoretical running jump the AI trusts for a timed jump onto or off a moving platform.
+        public const float MovingJumpReach = 0.9f;
+        // Edges are only made for ledges the platform passes this close to, so the jump always comes within reach.
+        private const float MovingEdgeReach = 0.85f;
+        private const float PlatformInset = 0.6f;
+
+        public readonly List<int> movingNodes = new List<int>();
 
         public const float Cell = 1f;
         public const float AgentRadius = 0.45f;
@@ -53,29 +70,111 @@ namespace Takeover.AI
         public static PlatformGraph Get(float jumpVelocity, float gravity, float runSpeed, float stepOffset)
         {
             StepHeight = Mathf.Max(0.05f, stepOffset - 0.02f);
-            if (Current == null || dirty)
+            int version = WorldVersion();
+            if (Current == null || dirty || version != builtVersion)
             {
                 Current = new PlatformGraph();
                 Current.Build(jumpVelocity, gravity, runSpeed);
                 dirty = false;
+                builtVersion = version;
             }
+            Current.UpdateMoving();
             return Current;
+        }
+
+        // Changes with the level, and when something that blocks the way is gone for good (Level 1's gate has opened).
+        private static int WorldVersion()
+        {
+            var course = Level1Course.Instance;
+            int gate = course != null && course.gate != null && course.gate.gameObject.activeSelf ? 1 : 0;
+            return unchecked(UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetHashCode() * 2 + gate);
+        }
+
+        // Keep the nodes that ride moving platforms where their platforms are.
+        private void UpdateMoving()
+        {
+            foreach (int id in movingNodes)
+            {
+                var node = nodes[id];
+                if (node.platform != null) node.position = TopPoint(node.platform, node.surface, node.platform.transform.position);
+            }
+        }
+
+        // The centre of a platform's top when the platform is at `at`.
+        private static Vector3 TopPoint(MovingPlatform platform, Collider surface, Vector3 at)
+        {
+            Bounds b = surface.bounds;
+            Vector3 shift = at - platform.transform.position;
+            return new Vector3(b.center.x, b.max.y, b.center.z) + shift;
+        }
+
+        // The point on a platform's top closest to `toward`, kept away from the rim, `seconds` from now.
+        public static Vector3 TopPointNear(GraphNode node, Vector3 toward, float seconds = 0f)
+        {
+            Bounds b = node.surface.bounds;
+            Vector3 shift = node.platform.PositionIn(seconds) - node.platform.transform.position;
+            float insetX = Mathf.Min(PlatformInset, b.extents.x * 0.5f), insetZ = Mathf.Min(PlatformInset, b.extents.z * 0.5f);
+            return new Vector3(
+                Mathf.Clamp(toward.x, b.min.x + shift.x + insetX, b.max.x + shift.x - insetX),
+                b.max.y + shift.y,
+                Mathf.Clamp(toward.z, b.min.z + shift.z + insetZ, b.max.z + shift.z - insetZ));
+        }
+
+        // The moving-platform node these feet are standing on, if any.
+        public GraphNode RidingNode(Vector3 feet)
+        {
+            foreach (int id in movingNodes)
+                if (OnTop(nodes[id], feet)) return nodes[id];
+            return null;
+        }
+
+        // Feet at this point are standing on the platform's top.
+        public static bool OnTop(GraphNode node, Vector3 feet)
+        {
+            Bounds b = node.surface.bounds;
+            return feet.x > b.min.x - 0.2f && feet.x < b.max.x + 0.2f && feet.z > b.min.z - 0.2f && feet.z < b.max.z + 0.2f &&
+                   Mathf.Abs(feet.y - b.max.y) < 0.6f;
         }
 
         private static long Key(int x, int z) => ((long)x << 32) ^ (uint)z;
         private (int, int) CellOf(Vector3 p) => (Mathf.FloorToInt((p.x - origin.x) / Cell), Mathf.FloorToInt((p.z - origin.z) / Cell));
 
+        // Moving platforms are left out of the sampled map; each gets its own travelling node instead.
         private static bool Ignored(Collider c) =>
-            c == null || c.isTrigger || c.GetComponentInParent<PlayerMovement>() != null || c.GetComponentInParent<CubePickup>() != null;
+            c == null || c.isTrigger || c.GetComponentInParent<PlayerMovement>() != null || c.GetComponentInParent<CubePickup>() != null ||
+            c.GetComponentInParent<MovingPlatform>() != null;
 
         private void Build(float jumpVelocity, float gravity, float runSpeed)
         {
             var timer = System.Diagnostics.Stopwatch.StartNew();
+            // Map bridges as if they were up; their planks go back to how they were before anyone sees them.
+            var raised = new List<GameObject>();
+            foreach (var bridge in Object.FindObjectsByType<CoopBridge>())
+            {
+                if (bridge.planks == null) continue;
+                foreach (var plank in bridge.planks)
+                    if (plank != null && !plank.activeSelf) { plank.SetActive(true); raised.Add(plank); }
+            }
+            if (raised.Count > 0) Physics.SyncTransforms();
+            try { Sample(jumpVelocity, gravity, runSpeed); }
+            finally
+            {
+                foreach (var plank in raised) plank.SetActive(false);
+                if (raised.Count > 0) Physics.SyncTransforms();
+            }
+            BuildMilliseconds = (float)timer.Elapsed.TotalMilliseconds;
+        }
+
+        private void Sample(float jumpVelocity, float gravity, float runSpeed)
+        {
+            // Level 1 is ringed by cliffs and rock columns nobody can reach: only map around the course itself.
+            Transform course = Level1Course.Instance != null ? Level1Course.Instance.transform : null;
             Bounds bounds = default;
             bool any = false;
             foreach (var c in Object.FindObjectsByType<Collider>())
             {
                 if (Ignored(c) || !c.enabled || !c.gameObject.activeInHierarchy) continue;
+                if (course != null && !c.transform.IsChildOf(course)) continue;
                 if (c.bounds.size.x > MaxBounds || c.bounds.size.z > MaxBounds) continue; // skip huge kill floors
                 if (!any) { bounds = c.bounds; any = true; } else bounds.Encapsulate(c.bounds);
             }
@@ -185,7 +284,38 @@ namespace Takeover.AI
                 for (int i = 0; i < 16; i++)
                     if (best[i] >= 0) Add(a, nodes[best[i]], bestDistance[i] * 1.4f + 2f, EdgeKind.Jump);
             }
-            BuildMilliseconds = (float)timer.Elapsed.TotalMilliseconds;
+
+            // 4. Moving platforms: one travelling node each, with jumps to and from the ledges it passes.
+            foreach (var platform in Object.FindObjectsByType<MovingPlatform>())
+            {
+                var surface = platform.GetComponent<Collider>();
+                if (surface == null || surface.isTrigger) continue;
+                var node = new GraphNode { id = nodes.Count, surface = surface, platform = platform, edge = true };
+                node.position = TopPoint(platform, surface, platform.transform.position);
+                nodes.Add(node);
+                movingNodes.Add(node.id);
+                Bounds b = surface.bounds;
+                float insetX = b.extents.x - Mathf.Min(PlatformInset, b.extents.x * 0.5f), insetZ = b.extents.z - Mathf.Min(PlatformInset, b.extents.z * 0.5f);
+                Vector3 from = TopPoint(platform, surface, platform.PathStart), to = TopPoint(platform, surface, platform.PathEnd);
+                foreach (var ledge in edgeNodes)
+                {
+                    // The closest the platform's top ever comes to this ledge.
+                    Vector3 run = to - from;
+                    float t = run.sqrMagnitude > 0.0001f ? Mathf.Clamp01(Vector3.Dot(ledge.position - from, run) / run.sqrMagnitude) : 0f;
+                    Vector3 centre = from + run * t;
+                    Vector3 landing = new Vector3(
+                        Mathf.Clamp(ledge.position.x, centre.x - insetX, centre.x + insetX), centre.y,
+                        Mathf.Clamp(ledge.position.z, centre.z - insetZ, centre.z + insetZ));
+                    float gap = Flat(ledge.position, landing);
+                    float up = landing.y - ledge.position.y;
+                    if (gap < 1.2f || Mathf.Abs(up) > MaxDrop) continue;
+                    // The wait for the platform makes these cost more than an ordinary jump.
+                    if (gap <= MaxJumpDistance(jumpVelocity, gravity, runSpeed, up) * MovingEdgeReach)
+                        Add(ledge, node, gap * 1.4f + 5f, EdgeKind.Jump);
+                    if (gap <= MaxJumpDistance(jumpVelocity, gravity, runSpeed, -up) * MovingEdgeReach)
+                        Add(node, ledge, gap * 1.4f + 5f, EdgeKind.Jump);
+                }
+            }
         }
 
         private void Add(GraphNode from, GraphNode to, float cost, EdgeKind kind)
@@ -268,6 +398,9 @@ namespace Takeover.AI
 
         public int Nearest(Vector3 position, float maxDistance = 3f)
         {
+            // Standing on a moving platform: that is where it is, whatever else is nearby.
+            foreach (int id in movingNodes)
+                if (OnTop(nodes[id], position)) return id;
             var (cx, cz) = CellOf(position);
             int r = Mathf.CeilToInt(maxDistance / Cell);
             int best = -1;

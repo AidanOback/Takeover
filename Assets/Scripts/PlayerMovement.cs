@@ -34,6 +34,9 @@ public class PlayerMovement : NetworkBehaviour
     public InputActionReference jumpAction;
     public InputActionReference sprintAction;
 
+    // Multiplies gravity (the Feather clutch lowers it briefly).
+    public float GravityScale { get; set; } = 1f;
+
     private CharacterController controller;
     private Vector3 velocity;
     private Vector3 knockback;
@@ -50,6 +53,13 @@ public class PlayerMovement : NetworkBehaviour
     public float JumpVelocity => Mathf.Sqrt(jumpHeight * -2f * gravity);
 
     private void Awake() => controller = GetComponent<CharacterController>();
+
+    // Owner only: set the upward speed (used by the Feather clutch item).
+    public void Launch(float upwardSpeed)
+    {
+        if (!IsOwner) return;
+        velocity.y = Mathf.Max(velocity.y, upwardSpeed);
+    }
 
     public void TeleportPlayer(Vector3 position, Quaternion rotation)
     {
@@ -97,7 +107,7 @@ public class PlayerMovement : NetworkBehaviour
         {
             currentInputVector = Vector2.zero;
             if (controller.isGrounded && velocity.y < 0) velocity.y = -2f;
-            velocity.y += gravity * Time.deltaTime;
+            velocity.y += gravity * GravityScale * Time.deltaTime;
             ApplyKnockback();
             controller.Move(Vector3.up * velocity.y * Time.deltaTime);
             TrackVelocity(start);
@@ -129,7 +139,7 @@ public class PlayerMovement : NetworkBehaviour
         }
 
         //Gravity
-        velocity.y += gravity * Time.deltaTime;
+        velocity.y += gravity * GravityScale * Time.deltaTime;
         ApplyKnockback();
         controller.Move(velocity * Time.deltaTime);
         TrackVelocity(start);

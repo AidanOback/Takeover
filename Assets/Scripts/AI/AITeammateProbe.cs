@@ -54,6 +54,13 @@ public sealed class AITeammateProbe : MonoBehaviour
     private IEnumerator Start()
     {
         yield return null;
+        // The game opens on the title screen; the NetworkManager lives in the lobby scene.
+        if (NetworkManager.Singleton == null)
+        {
+            var load = UnityEngine.SceneManagement.SceneManager.LoadSceneAsync(GameSession.LobbyScene);
+            while (load != null && !load.isDone) yield return null;
+            yield return null;
+        }
         var manager = NetworkManager.Singleton;
         manager.GetComponent<UnityTransport>().SetConnectionData("127.0.0.1", port);
         manager.OnClientConnectedCallback += OnConnected;

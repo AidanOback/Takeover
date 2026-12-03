@@ -3,7 +3,8 @@ using UnityEngine;
 
 // Owner-side death and checkpoint detection for a player's body (including a possessed body
 // driven by the AI). The owner reports; the server (TeamDirector) decides what happens.
-// Inactive in the tutorial, which has its own fall recovery.
+// Inactive in the tutorial, which has its own fall recovery, and in Level 1, where Derek's
+// Level1Course detects deaths and checkpoints on the server (TeamDirector plugs the team reset into it).
 public sealed class PlayerVitals : NetworkBehaviour
 {
     private const float CheckInterval = 0.05f;
@@ -24,7 +25,7 @@ public sealed class PlayerVitals : NetworkBehaviour
 
     private void Update()
     {
-        if (!IsOwner || !IsSpawned || PossessionManager.InTutorial || Time.time < nextCheck || AwaitingRespawn) return;
+        if (!IsOwner || !IsSpawned || PossessionManager.InTutorial || Level1Course.Instance != null || Time.time < nextCheck || AwaitingRespawn) return;
         nextCheck = Time.time + CheckInterval;
 
         if (transform.position.y < LevelRules.KillHeight) { Die(); return; }
@@ -38,7 +39,7 @@ public sealed class PlayerVitals : NetworkBehaviour
             var hit = overlap[i];
             if (hit == null || hit.transform.IsChildOf(transform)) continue;
             if (KillZone.IsKillCollider(hit)) { Die(); return; }
-            var checkpoint = hit.GetComponent<Checkpoint>();
+            var checkpoint = hit.GetComponent<LevelCheckpoint>();
             if (checkpoint != null && !GameplayInput.IsGhost(OwnerClientId) &&
                 PossessionManager.Instance != null && checkpoint.index > PossessionManager.Instance.TeamCheckpoint.Value)
                 ReachedCheckpointRpc(checkpoint.index);
@@ -59,7 +60,7 @@ public sealed class PlayerVitals : NetworkBehaviour
     private void ReachedCheckpointRpc(int index)
     {
         var position = transform.position;
-        foreach (var checkpoint in Checkpoint.All)
+        foreach (var checkpoint in LevelCheckpoint.All)
             if (checkpoint.index == index && checkpoint.GetComponent<Collider>().bounds.SqrDistance(position) < 9f)
             {
                 TeamDirector.OnCheckpointReached(OwnerClientId, index);

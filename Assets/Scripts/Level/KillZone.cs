@@ -10,6 +10,7 @@ public sealed class KillZone : MonoBehaviour
     private void OnEnable() => All.Add(this);
     private void OnDisable() => All.Remove(this);
 
+    // Derek's lava (LavaSurface) kills by height in Level1Course; for the AI it is a kill surface like any other.
     public static bool IsKillCollider(Collider collider) =>
-        collider != null && collider.GetComponentInParent<KillZone>() != null;
+        collider != null && (collider.GetComponentInParent<KillZone>() != null || collider.GetComponentInParent<LavaSurface>() != null);
 }

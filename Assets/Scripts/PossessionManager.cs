@@ -121,6 +121,8 @@ public class PossessionManager : NetworkBehaviour
     public void FinishGhostTaskRpc(RpcParams rpcParams = default)
     {
         if (TutorialCourse.Instance != null && !TutorialCourse.Instance.PathRevealed.Value) return;
+        // Levels with ghost puzzles end possession only when the puzzle is solved.
+        if (GhostPuzzleManager.Instance != null) return;
         if (Phase.Value == PossessionPhase.Active &&
             rpcParams.Receive.SenderClientId == PossessedClientId.Value)
             GhostTaskCompleted();
@@ -143,7 +145,7 @@ public class PossessionManager : NetworkBehaviour
         UpdateGhostObjective();
         if (!IsServer || !IsSpawned) return;
 
-        if (!InTutorial)
+        if (!InTutorial && !LevelRules.LevelFinished)
         {
             if (randomPossession && Phase.Value == PossessionPhase.None && !possessionRunning && Time.time >= nextPossessionAt &&
                 NetworkManager.ConnectedClientsIds.Count > 0)
@@ -245,14 +247,19 @@ public class PossessionManager : NetworkBehaviour
         ScheduleNext(Mathf.Max(graceAfterReset, Random.Range(minSecondsBetween, maxSecondsBetween) * 0.5f));
     }
 
-    // Outside the tutorial (which has its own instructions): tell the possessed player what to do.
-    // Derek's ghost puzzles can replace this text with their own.
+    // Levels without ghost puzzles (the AI test course): tell the possessed player what to do.
     public static string LevelGhostObjective =
         "YOU ARE POSSESSED. The AI is controlling your body and will try to get your team killed.\nComplete your ghost task to break free. (Placeholder: press F)";
 
     private void UpdateGhostObjective()
     {
-        if (!IsSpawned || NetworkManager == null || InTutorial) { showingGhostObjective = false; return; }
+        // The tutorial and Derek's ghost puzzles show their own instructions.
+        if (!IsSpawned || NetworkManager == null || InTutorial || GhostPuzzleManager.Instance != null)
+        {
+            if (showingGhostObjective) ObjectiveHUD.Clear();
+            showingGhostObjective = false;
+            return;
+        }
         bool ghost = GameplayInput.IsGhost(NetworkManager.LocalClientId);
         if (ghost) { ObjectiveHUD.Set(LevelGhostObjective); showingGhostObjective = true; }
         else if (showingGhostObjective) { ObjectiveHUD.Clear(); showingGhostObjective = false; }
