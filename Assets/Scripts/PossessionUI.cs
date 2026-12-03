@@ -1,6 +1,5 @@
 using Unity.Netcode;
 using UnityEngine;
-using TMPro;
 
 public class PossessionUI : NetworkBehaviour
 {
@@ -26,6 +25,7 @@ public class PossessionUI : NetworkBehaviour
             return;
 
         bool shouldShow =
+            TutorialCourse.Instance == null &&
             manager.Phase.Value ==
             PossessionManager.PossessionPhase.Active
             &&

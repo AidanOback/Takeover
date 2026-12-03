@@ -1,6 +1,7 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
 using Unity.Netcode;
+using UnityEngine.Rendering;
 
 public class PlayerLook : NetworkBehaviour
 {
@@ -16,6 +17,8 @@ public class PlayerLook : NetworkBehaviour
     private AudioListener audioListener;
 
     private bool canLook = true;
+    private Renderer[] bodyRenderers;
+    private ShadowCastingMode[] originalShadowModes;
 
     private void Awake()
     {
@@ -30,10 +33,33 @@ public class PlayerLook : NetworkBehaviour
             playerCamera.enabled = false;
             audioListener.enabled = false;
         }
+        else
+        {
+            bodyRenderers = GetComponentInParent<NetworkObject>().GetComponentsInChildren<Renderer>(true);
+            originalShadowModes = new ShadowCastingMode[bodyRenderers.Length];
+            for (int i = 0; i < bodyRenderers.Length; i++) originalShadowModes[i] = bodyRenderers[i].shadowCastingMode;
+            SetFirstPersonBodyHidden(true);
+        }
+    }
+
+    public override void OnNetworkDespawn()
+    {
+        SetFirstPersonBodyHidden(false);
+        bodyRenderers = null;
+        originalShadowModes = null;
+    }
+
+    private void SetFirstPersonBodyHidden(bool hidden)
+    {
+        if (bodyRenderers == null) return;
+        for (int i = 0; i < bodyRenderers.Length; i++)
+            if (bodyRenderers[i] != null)
+                bodyRenderers[i].shadowCastingMode = hidden ? ShadowCastingMode.ShadowsOnly : originalShadowModes[i];
     }
 
     private void OnEnable()
     {
+        SetFirstPersonBodyHidden(true);
         if (lookAction != null)
         {
             lookAction.action.Enable();
@@ -42,6 +68,8 @@ public class PlayerLook : NetworkBehaviour
 
     private void OnDisable()
     {
+        // The detached ghost camera can see the body again.
+        SetFirstPersonBodyHidden(false);
         if (lookAction != null)
         {
             lookAction.action.Disable();
@@ -61,7 +89,7 @@ public class PlayerLook : NetworkBehaviour
         if (!IsOwner)
             return;
 
-        if (!canLook)
+        if (!canLook || GameplayInput.Blocked)
             return;
 
         Vector2 lookInput = lookAction.action.ReadValue<Vector2>();

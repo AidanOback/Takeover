@@ -485,6 +485,9 @@ GameObject:
   - component: {fileID: 3215374344114957292}
   - component: {fileID: 6179740759596450417}
   - component: {fileID: 8624848307241594838}
+  - component: {fileID: 6023685511512769754}
+  - component: {fileID: 2414708714524175836}
+  - component: {fileID: 5213228890002090840}
   m_Layer: 0
   m_Name: Player
   m_TagString: Untagged
@@ -842,6 +845,55 @@ MonoBehaviour:
   width: 32
   height: 24
   glitchSpeed: 0.07
+--- !u!114 &6023685511512769754
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 5609473994145479150}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 5d0ca70a9134e854f9da179e7e19e747, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::HotbarInventory
+  ShowTopMostFoldoutHeaderGroup: 1
+  Slots:
+    UpdateTraits:
+      MinSecondsBetweenUpdates: 0
+      MaxSecondsBetweenUpdates: 0
+  pickupPrefabs:
+  - {fileID: 4173681236359848352, guid: 7d7b95aafb3bc384f80b08d1792b64a8, type: 3}
+  - {fileID: 2612112246540978708, guid: d468ba12a53caab489000f806441dede, type: 3}
+  - {fileID: 7762463860087191375, guid: d21032d7938d5a243b03f6a72181d474, type: 3}
+  - {fileID: 7950513802510845769, guid: 5a02f35f584d8bc4691247c74c831a4e, type: 3}
+  - {fileID: 9131431577198503788, guid: 43af9ba26d9adc44696fed066b6b0c49, type: 3}
+--- !u!114 &2414708714524175836
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 5609473994145479150}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 313350868c2703240aaa0a2c7ed85d39, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerNameplate
+  ShowTopMostFoldoutHeaderGroup: 1
+--- !u!114 &5213228890002090840
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 5609473994145479150}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b5099b972612c8c4f96d48a55d616148, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::TutorialPlayer
+  ShowTopMostFoldoutHeaderGroup: 1
 --- !u!1 &5706641278725112584
 GameObject:
   m_ObjectHideFlags: 0
@@ -1095,7 +1147,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: Complete your task to regain control.
+  m_text: '[F] Finish task'
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
