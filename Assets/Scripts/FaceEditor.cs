@@ -6,6 +6,11 @@ using UnityEngine.UI;
 
 public class FaceEditor : MonoBehaviour
 {
+    public static bool IsOpen { get; private set; }
+    private void OnEnable() => IsOpen = true;
+    private void OnDisable() => IsOpen = false;
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetOpenState() => IsOpen = false;
     private enum PresetMode
     {
         Normal,

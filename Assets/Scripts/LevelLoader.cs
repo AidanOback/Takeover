@@ -12,7 +12,7 @@ public class LevelLoader : MonoBehaviour
 
     private void Update()
     {
-        if (Keyboard.current == null)
+        if (Keyboard.current == null || GameplayInput.Blocked || TutorialCourse.Instance != null)
             return;
 
         if (Keyboard.current.lKey.wasPressedThisFrame)

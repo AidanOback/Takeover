@@ -23,6 +23,14 @@ public class PlayerPossession : NetworkBehaviour
 
     private bool isGhost;
 
+    private void Update()
+    {
+        if (TutorialCourse.Instance == null && IsOwner && isGhost && !GameplayInput.Blocked &&
+            UnityEngine.InputSystem.Keyboard.current != null &&
+            UnityEngine.InputSystem.Keyboard.current.fKey.wasPressedThisFrame)
+            manager.FinishGhostTaskRpc();
+    }
+
     public override void OnNetworkSpawn()
     {
         manager = PossessionManager.Instance;
@@ -90,6 +98,8 @@ public class PlayerPossession : NetworkBehaviour
 
     private void EnterGhostMode()
     {
+        if (FaceEditor.IsOpen)
+            foreach (var station in FindObjectsByType<FaceCustomizationStation>()) station.DoneEditing();
         isGhost = true;
 
         Debug.Log("YOU HAVE BEEN POSSESSED.");

@@ -32,7 +32,7 @@ public class GhostMovement : MonoBehaviour
 
     private void Update()
     {
-        if (!ghostEnabled)
+        if (!ghostEnabled || GameplayInput.Blocked)
             return;
 
         HandleLook();

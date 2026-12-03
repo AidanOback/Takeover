@@ -31,6 +31,20 @@ public class PlayerMovement : NetworkBehaviour
 
     private void Awake() => controller = GetComponent<CharacterController>();
 
+    public void TeleportPlayer(Vector3 position, Quaternion rotation)
+    {
+        if (!IsOwner) return;
+        bool wasEnabled = controller.enabled;
+        controller.enabled = false;
+        transform.SetPositionAndRotation(position, rotation);
+        velocity = Vector3.zero;
+        currentInputVector = smoothInputVelocity = Vector2.zero;
+        currentSpeed = speedSmoothVelocity = 0;
+        controller.enabled = wasEnabled;
+        var networkTransform = GetComponent<Unity.Netcode.Components.NetworkTransform>();
+        if (networkTransform != null && IsSpawned) networkTransform.Teleport(position, rotation, transform.localScale);
+    }
+
     private void OnEnable()
     {
         if (moveAction != null) moveAction.action.Enable();
@@ -48,6 +62,14 @@ public class PlayerMovement : NetworkBehaviour
     private void Update()
     {
         if (!IsOwner) return;
+        if (GameplayInput.Blocked)
+        {
+            currentInputVector = Vector2.zero;
+            if (controller.isGrounded && velocity.y < 0) velocity.y = -2f;
+            velocity.y += gravity * Time.deltaTime;
+            controller.Move(Vector3.up * velocity.y * Time.deltaTime);
+            return;
+        }
 
         //Ground Check
         isGrounded = controller.isGrounded;

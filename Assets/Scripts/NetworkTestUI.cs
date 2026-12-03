@@ -6,6 +6,7 @@ public class NetworkTestUI : MonoBehaviour
     private void OnGUI()
     {
         if (NetworkManager.Singleton == null) return;
+        if (NetworkManager.Singleton.IsListening && TutorialCourse.Instance != null) return;
 
         GUILayout.BeginArea(new Rect(10, 10, 300, 300));
         
