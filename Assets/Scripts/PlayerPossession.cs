@@ -25,7 +25,7 @@ public class PlayerPossession : NetworkBehaviour
 
     private void Update()
     {
-        if (TutorialCourse.Instance == null && IsOwner && isGhost && !GameplayInput.Blocked &&
+        if (TutorialCourse.Instance == null && GhostPuzzleManager.Instance == null && IsOwner && isGhost && !GameplayInput.Blocked &&
             UnityEngine.InputSystem.Keyboard.current != null &&
             UnityEngine.InputSystem.Keyboard.current.fKey.wasPressedThisFrame)
             manager.FinishGhostTaskRpc();

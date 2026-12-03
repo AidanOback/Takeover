@@ -82,6 +82,11 @@ public class HotbarHUD : MonoBehaviour
         micStatus = Label("Microphone status", settings.transform, "", new Vector2(0, -126), new Vector2(570, 48), 14);
         Button("Refresh microphones", settings.transform, "Refresh devices", new Vector2(-143, -194), new Vector2(264, 44), RefreshDevices);
         Button("Resume", settings.transform, "Resume", new Vector2(143, -194), new Vector2(264, 44), CloseMenus);
+        Button("Leave game", settings.transform, "Leave game (main menu)", new Vector2(0, 148), new Vector2(550, 36), () =>
+        {
+            CloseMenus();
+            GameSession.LeaveToTitle();
+        });
 
         dragIcon = Image("Dragged cube", root, Color.white, Vector2.zero, new Vector2(42, 42));
         dragIcon.raycastTarget = false;

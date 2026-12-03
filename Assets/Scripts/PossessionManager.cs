@@ -65,6 +65,8 @@ public class PossessionManager : NetworkBehaviour
     public void FinishGhostTaskRpc(RpcParams rpcParams = default)
     {
         if (TutorialCourse.Instance != null && !TutorialCourse.Instance.PathRevealed.Value) return;
+        // Levels with ghost puzzles end possession only when the puzzle is solved.
+        if (GhostPuzzleManager.Instance != null) return;
         if (Phase.Value == PossessionPhase.Active &&
             rpcParams.Receive.SenderClientId == PossessedClientId.Value)
             EndPossession();

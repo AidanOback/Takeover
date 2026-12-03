@@ -26,6 +26,7 @@ public class PossessionUI : NetworkBehaviour
 
         bool shouldShow =
             TutorialCourse.Instance == null &&
+            GhostPuzzleManager.Instance == null &&
             manager.Phase.Value ==
             PossessionManager.PossessionPhase.Active
             &&
