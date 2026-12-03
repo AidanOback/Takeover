@@ -202,8 +202,7 @@ public sealed class GhostPuzzleManager : NetworkBehaviour
     {
         SolvedRpc(client);
         Clear();
-        // Tells the team, raises the AI's difficulty for surviving, and ends the possession.
-        if (PossessionManager.Instance != null) PossessionManager.Instance.GhostTaskCompleted();
+        if (PossessionManager.Instance != null) PossessionManager.Instance.EndPossession();
     }
 
     [Rpc(SendTo.ClientsAndHost)]

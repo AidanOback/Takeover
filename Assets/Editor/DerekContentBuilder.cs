@@ -19,6 +19,9 @@ public static class DerekContentBuilder
     private const string LevelPath = "Assets/Scenes/Level1.unity";
     private const string PlayerPath = "Assets/Prefabs/Player.prefab";
     private const string FeatherPath = "Assets/Prefabs/Items/Feather.prefab";
+    private static readonly string[] KeyFragmentPaths =
+        { "Assets/Prefabs/Items/KeyFragment1.prefab", "Assets/Prefabs/Items/KeyFragment2.prefab", "Assets/Prefabs/Items/KeyFragment3.prefab" };
+    private const string WeightStonePath = "Assets/Prefabs/Items/WeightStone.prefab";
     private const string MatFolder = "Assets/Materials/Level1";
     private const string ResFolder = "Assets/Resources/Level1";
     private const float LavaY = -3f;
@@ -91,7 +94,63 @@ public static class DerekContentBuilder
         MakeParticleTransparent(particle, SoftDotTexture());
 
         BuildFeatherPrefab();
+        BuildKeyFragmentPrefabs();
+        BuildWeightStonePrefab();
         UpdatePlayerPrefab();
+    }
+
+    // Key fragments: glowing key-coins that bob in place. One prefab per fragment (items 7, 8, 9).
+    private static void BuildKeyFragmentPrefabs()
+    {
+        for (int k = 0; k < 3; k++)
+        {
+            byte item = (byte)(HotbarItems.KeyFragment1 + k);
+            var glow = Mat("KeyFragment" + (k + 1), HotbarItems.Color(item), emission: 2.2f);
+            var root = new GameObject("Key fragment " + (k + 1));
+            var box = root.AddComponent<BoxCollider>(); box.size = new Vector3(0.7f, 0.8f, 0.7f);
+            root.AddComponent<NetworkObject>();
+            root.AddComponent<CubePickup>().itemId = item;
+            var visual = new GameObject("Visual");
+            visual.transform.SetParent(root.transform, false);
+            visual.AddComponent<Bobber>();
+            var coin = Prim(PrimitiveType.Cylinder, visual.transform, Vector3.zero, new Vector3(0.45f, 0.05f, 0.45f), glow, false);
+            coin.transform.localRotation = Quaternion.Euler(90, 0, 0);
+            // Notches: one, two or three teeth so the fragments look different.
+            for (int t = 0; t <= k; t++)
+                Prim(PrimitiveType.Cube, visual.transform, new Vector3(-0.12f + t * 0.12f, -0.3f, 0), new Vector3(0.07f, 0.16f, 0.05f), glow, false);
+            var light = visual.AddComponent<Light>();
+            light.type = LightType.Point; light.color = HotbarItems.Color(item); light.range = 5f; light.intensity = 2f; light.shadows = LightShadows.None;
+            var prefab = PrefabUtility.SaveAsPrefabAsset(root, KeyFragmentPaths[k]);
+            Object.DestroyImmediate(root);
+            RegisterNetworkPrefab(prefab);
+        }
+    }
+
+    // Weight stone: a heavy rock that rests on the ground (no bobbing).
+    private static void BuildWeightStonePrefab()
+    {
+        var rock = Mat("WeightStone", HotbarItems.Color(HotbarItems.WeightStone), smooth: 0.05f);
+        var root = new GameObject("Weight stone");
+        var box = root.AddComponent<BoxCollider>(); box.size = new Vector3(0.8f, 0.6f, 0.8f);
+        root.AddComponent<NetworkObject>();
+        root.AddComponent<CubePickup>().itemId = HotbarItems.WeightStone;
+        Prim(PrimitiveType.Sphere, root.transform, Vector3.zero, new Vector3(0.85f, 0.6f, 0.75f), rock, false);
+        Prim(PrimitiveType.Sphere, root.transform, new Vector3(0.18f, 0.12f, 0.1f), new Vector3(0.45f, 0.4f, 0.45f), rock, false);
+        var prefab = PrefabUtility.SaveAsPrefabAsset(root, WeightStonePath);
+        Object.DestroyImmediate(root);
+        RegisterNetworkPrefab(prefab);
+    }
+
+    private static void RegisterNetworkPrefab(GameObject prefab)
+    {
+        var list = AssetDatabase.LoadAssetAtPath<NetworkPrefabsList>("Assets/DefaultNetworkPrefabs.asset");
+        if (list != null && !list.Contains(prefab)) { list.Add(new NetworkPrefab { Prefab = prefab }); EditorUtility.SetDirty(list); }
+    }
+
+    private static CubePickup PickupPrefab(string path)
+    {
+        var go = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+        return go != null ? go.GetComponent<CubePickup>() : null;
     }
 
     private static Material Mat(string name, Color color, float emission = 0, float smooth = 0.15f)
@@ -204,8 +263,11 @@ public static class DerekContentBuilder
             {
                 var so = new SerializedObject(inventory);
                 var pickups = so.FindProperty("pickupPrefabs");
-                if (pickups.arraySize < HotbarItems.Feather) pickups.arraySize = HotbarItems.Feather;
+                if (pickups.arraySize < HotbarItems.LastItem) pickups.arraySize = HotbarItems.LastItem;
                 pickups.GetArrayElementAtIndex(HotbarItems.Feather - 1).objectReferenceValue = feather.GetComponent<CubePickup>();
+                for (int k = 0; k < KeyFragmentPaths.Length; k++)
+                    pickups.GetArrayElementAtIndex(HotbarItems.KeyFragment1 - 1 + k).objectReferenceValue = PickupPrefab(KeyFragmentPaths[k]);
+                pickups.GetArrayElementAtIndex(HotbarItems.WeightStone - 1).objectReferenceValue = PickupPrefab(WeightStonePath);
                 so.ApplyModifiedPropertiesWithoutUndo();
             }
             PrefabUtility.SaveAsPrefabAsset(player, PlayerPath);
@@ -335,6 +397,7 @@ public static class DerekContentBuilder
                 pickup.transform.position = new Vector3(5.5f, 0.31f, -3f + n++ * 1.3f);
         }
         Sign(signs, new Vector3(5.5f, 2.3f, -0.4f), "Bring the RED, BLUE and YELLOW\ncubes to the gate", 0.09f);
+        Sign(signs, new Vector3(-5.5f, 2.3f, 4f), "Find the 3 KEY FRAGMENTS for the summit vault\n(you drop them if you die)", 0.08f, new Color(1f, 0.85f, 0.4f));
         Sign(signs, new Vector3(0, 3.2f, 7), "LEVEL 1  •  THE CALDERA", 0.16f, new Color(1f, 0.6f, 0.2f));
 
         // ---------- Section 1: lava hop
@@ -342,6 +405,11 @@ public static class DerekContentBuilder
         Pillar("Hop 2", geo, 2.2f, 16, 0.5f, 2.6f, 2.6f, stone, true);
         Pillar("Hop 3", geo, -1.2f, 20.5f, 1f, 2.6f, 2.6f, stone, true);
         Pillar("Hop 4", geo, 1.5f, 25, 1.5f, 2.4f, 2.4f, stone, true);
+        // Key fragment I: a detour pillar to the right of Hop 4.
+        Pillar("Key pillar I", geo, 6, 25.5f, 1.5f, 2.2f, 2.2f, deckStone, true);
+        var keyHomes = new Transform[3];
+        keyHomes[0] = Marker("Key fragment I home", root, new Vector3(6, 2.4f, 25.5f));
+        Pickup(items, KeyFragmentPaths[0], keyHomes[0].position);
         MovingSlab("Moving platform 1", root, new Vector3(-4, 1.5f, 30), new Vector2(3, 3), new Vector3(8, 0, 0), 5f, 0f);
         Pillar("Hop 5", geo, 0, 35, 1.5f, 2.6f, 2.6f, stone, true);
         Pillar("Hop 6", geo, -1.5f, 39.5f, 1f, 2.4f, 2.4f, stone, true);
@@ -353,6 +421,11 @@ public static class DerekContentBuilder
         var k1 = MakeCrank("Crank 1", devicesGroup, new Vector3(-5, 1, 51.5f));
         Pillar("Far deck", geo, 0, 79, 1, 14, 10, deckStone, true);
         var l1 = MakePlate("Plate 1", devicesGroup, new Vector3(5, 1, 76.5f));
+        var stoneSpot1 = Marker("Stone spawn (Plate 1)", root, new Vector3(2.2f, 1.35f, 79f));
+        // Key fragment II: a ledge off the left side of the far deck.
+        Pillar("Key ledge II", geo, -10.5f, 82, 1.6f, 2.4f, 2.4f, deckStone, true);
+        keyHomes[1] = Marker("Key fragment II home", root, new Vector3(-10.5f, 2.5f, 82));
+        Pickup(items, KeyFragmentPaths[1], keyHomes[1].position);
         var b1 = MakeBridge("Bridge 1", root, new[] { (CoopDevice)k1, l1 }, Enumerable.Range(0, 8)
             .Select(i => (new Vector3(0, 1, 55.25f + i * 2.5f), new Vector3(3, 0.35f, 2.5f))).ToArray());
         Sign(signs, new Vector3(0, 3.6f, 53.2f), "One holds the crank, the rest cross.\nThen someone stands on the far plate.", 0.08f);
@@ -386,6 +459,10 @@ public static class DerekContentBuilder
             float z = 114.5f + k * 2.75f;
             SkySlab("Climb " + k, geo, new Vector3(x, top, z), k % 5 == 0 ? new Vector2(3.6f, 3.2f) : new Vector2(2.8f, 2.6f), skyStone);
         }
+        // Key fragment III: a floating slab off the left of climb step 7, high over the lava.
+        SkySlab("Key slab III", geo, new Vector3(-6.8f, 11.5f, 134.5f), new Vector2(2.4f, 2.4f), deckStone);
+        keyHomes[2] = Marker("Key fragment III home", root, new Vector3(-6.8f, 12.4f, 134.5f));
+        Pickup(items, KeyFragmentPaths[2], keyHomes[2].position);
 
         // ---------- Checkpoint 3 + section 5: sky bridge
         SkySlab("Sky deck", geo, new Vector3(0, 20.5f, 161), new Vector2(14, 12), skyStone, 2.4f);
@@ -393,6 +470,7 @@ public static class DerekContentBuilder
         var c3 = MakeCheckpoint("Checkpoint 3", root, new Vector3(0, 22.5f, 161), new Vector3(14, 4, 12), new Vector3(0, 21.6f, 158), new Vector3(-6.3f, 20.5f, 155.7f));
         for (int i = 0; i < 2; i++) Pickup(items, FeatherPath, new Vector3(i == 0 ? -3 : 3, 21.4f, 158));
         var l2 = MakePlate("Plate 2", devicesGroup, new Vector3(-5, 20.5f, 164.5f));
+        var stoneSpot2 = Marker("Stone spawn (Plate 2)", root, new Vector3(-2.2f, 20.85f, 166.2f));
         SkySlab("Summit", geo, new Vector3(0, 20.5f, 198), new Vector2(16, 16), skyStone, 3f);
         Trim(geo, new Vector3(0, 20.5f, 198), new Vector2(16, 16));
         var k2 = MakeCrank("Crank 2", devicesGroup, new Vector3(5, 20.5f, 193));
@@ -400,6 +478,19 @@ public static class DerekContentBuilder
         var b2 = MakeBridge("Sky stones", root, new[] { (CoopDevice)l2, k2 }, Enumerable.Range(0, 6)
             .Select(i => (new Vector3(i % 2 == 0 ? -1.6f : 1.6f, 20.5f + lift[i], 169.5f + i * 3.7f), new Vector3(2.6f, 0.5f, 2.6f))).ToArray());
         Sign(signs, new Vector3(0, 23.6f, 166.4f), "The stones only exist while someone\nstands on the plate or holds the far crank", 0.08f);
+
+        // ---------- The vault: a wall across the summit, opened by the three key fragments
+        Box("Vault wall left", geo, new Vector3(-5, 22.75f, 196), new Vector3(6, 4.5f, 1), gateMat, true);
+        Box("Vault wall right", geo, new Vector3(5, 22.75f, 196), new Vector3(6, 4.5f, 1), gateMat, true);
+        Box("Vault lintel", geo, new Vector3(0, 25.25f, 196), new Vector3(16, 0.5f, 1.2f), gold, true);
+        var vaultDoor = Box("Vault door", root, new Vector3(0, 22.75f, 196), new Vector3(4, 4.5f, 0.8f), dark, false);
+        var vaultSockets = new[]
+        {
+            MakeSocket("Vault socket I", devicesGroup, new Vector3(-6.2f, 20.5f, 194.3f), HotbarItems.KeyFragment1, 1),
+            MakeSocket("Vault socket II", devicesGroup, new Vector3(-4.4f, 20.5f, 194.3f), HotbarItems.KeyFragment2, 1),
+            MakeSocket("Vault socket III", devicesGroup, new Vector3(-2.6f, 20.5f, 194.3f), HotbarItems.KeyFragment3, 1),
+        };
+        Sign(signs, new Vector3(0, 26.2f, 195.4f), "THE VAULT  •  bring all three key fragments", 0.1f, new Color(1f, 0.85f, 0.4f));
 
         // ---------- Finish
         var pad = Box("Finish pad", geo, new Vector3(0, 20.6f, 200), new Vector3(5, 0.2f, 5), finish, false);
@@ -414,8 +505,13 @@ public static class DerekContentBuilder
         // ---------- wiring
         course.devices = new CoopDevice[] { k1, l1, l2, k2 };
         course.bridges = new[] { b1, b2 };
-        course.sockets = sockets;
+        course.sockets = sockets.Concat(vaultSockets).ToArray();
         course.gate = gate.transform;
+        course.vaultDoor = vaultDoor.transform;
+        course.keyFragmentPrefabs = KeyFragmentPaths.Select(PickupPrefab).ToArray();
+        course.keyFragmentHomes = keyHomes;
+        course.weightStonePrefab = PickupPrefab(WeightStonePath);
+        course.stoneSpawnPoints = new[] { stoneSpot1, stoneSpot2 };
         course.checkpoints = new[] { c0, c1, c2, c3 };
         course.finishArea = finishArea;
         EditorUtility.SetDirty(course);
@@ -567,11 +663,12 @@ public static class DerekContentBuilder
         return bridge;
     }
 
-    private static CubeSocket MakeSocket(string name, Transform parent, Vector3 floor, byte item)
+    private static CubeSocket MakeSocket(string name, Transform parent, Vector3 floor, byte item, int group = 0)
     {
         var go = Box(name, parent, floor + Vector3.up * 0.5f, new Vector3(0.9f, 1f, 0.9f), pedestal, false);
         var socket = go.AddComponent<CubeSocket>();
         socket.requiredItem = item;
+        socket.group = group;
         socket.target = go.GetComponent<Collider>();
         var indicator = Prim(PrimitiveType.Cube, go.transform, new Vector3(0, 0.62f, 0), new Vector3(0.45f, 0.2f, 0.45f), cyan, false);
         indicator.name = "Colour indicator";
@@ -583,13 +680,22 @@ public static class DerekContentBuilder
         return socket;
     }
 
-    private static void Pickup(Transform parent, string prefabPath, Vector3 position)
+    private static GameObject Pickup(Transform parent, string prefabPath, Vector3 position)
     {
         var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
-        if (prefab == null) return;
+        if (prefab == null) return null;
         var go = (GameObject)PrefabUtility.InstantiatePrefab(prefab, parent.gameObject.scene);
         go.transform.SetParent(parent, true);
         go.transform.position = position;
+        return go;
+    }
+
+    private static Transform Marker(string name, Transform parent, Vector3 position)
+    {
+        var go = new GameObject(name);
+        go.transform.SetParent(parent, false);
+        go.transform.position = position;
+        return go.transform;
     }
 
     private static WorldLabel Sign(Transform parent, Vector3 position, string text, float size, Color? color = null)

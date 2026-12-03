@@ -18,11 +18,11 @@ public sealed class LevelHUD : MonoBehaviour
         Instance = this;
         var root = UiKit.Canvas(gameObject, 90);
         flash = UiKit.FullScreen("Flash", root, Color.clear);
-        var panel = UiKit.Image("Status panel", root, new Color(0.04f, 0.05f, 0.07f, 0.7f), new Vector2(0, 0), new Vector2(330, 34));
+        var panel = UiKit.Image("Status panel", root, new Color(0.04f, 0.05f, 0.07f, 0.7f), new Vector2(0, 0), new Vector2(430, 34));
         panel.rectTransform.anchorMin = panel.rectTransform.anchorMax = new Vector2(1, 1);
         panel.rectTransform.pivot = new Vector2(1, 1);
         panel.rectTransform.anchoredPosition = new Vector2(-10, -10);
-        status = UiKit.Label("Status", panel.transform, "", Vector2.zero, new Vector2(320, 30), 16);
+        status = UiKit.Label("Status", panel.transform, "", Vector2.zero, new Vector2(420, 30), 16);
         toast = UiKit.Label("Toast", root, "", new Vector2(0, 230), new Vector2(900, 50), 28);
         toast.gameObject.AddComponent<Shadow>().effectDistance = new Vector2(2, -2);
         prompt = UiKit.Label("Prompt", root, "", new Vector2(0, -62), new Vector2(600, 30), 17);
@@ -54,6 +54,8 @@ public sealed class LevelHUD : MonoBehaviour
         int last = course.checkpoints.Length - 1;
         status.text = "LIVES " + course.Lives.Value + "    CHECKPOINT " + course.TeamCheckpoint.Value + "/" + last +
             "    " + (seconds / 60).ToString("00") + ":" + (seconds % 60).ToString("00");
+        int keys = course.FilledInGroup(1, out int keyTotal);
+        if (keyTotal > 0) status.text += "    KEYS " + keys + "/" + keyTotal;
 
         float titleAlpha = Mathf.Clamp01(titleUntil - Time.time);
         levelTitle.text = course.levelName;

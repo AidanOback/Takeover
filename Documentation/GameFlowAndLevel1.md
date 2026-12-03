@@ -39,6 +39,17 @@ Rules: falling into lava costs the team a life (8 to start) and respawns you at 
 * **Feather** (new item 6): one use. Launches you upward and slows your fall for about 1.4 s, so you can save yourself mid-fall.
 * **Cubes**: right-click a matching gate socket to place one.
 
+## Key fragments and weight stones
+
+* **Key fragments I, II, III** (items 7–9): one each on a detour off the lava hop (right of Hop 4), off the far deck's left side,
+  and on a floating slab beside sky-climb step 7. All three go into the **vault** sockets on the summit (right-click);
+  the vault door blocks the finish pad until they're in. Dying drops your fragments, and they reappear where they were found
+  (anything else that loses one, like a disconnect, sends it home too). The HUD shows `KEYS x/3`.
+* **Weight stone** (item 10): optional. Each pressure plate has a 60% chance of a stone beside it at the start.
+  Right-click next to a plate to set it down (the plate stays pressed with nobody on it); **E** takes it back. Dying loses it.
+* The possessed-body AI can betray a stone: `WeightStoneHook` makes it guard a stone that's holding a bridge alone,
+  then pick it up at the critical moment (someone out on the bridge).
+
 ## Ghost puzzles
 
 In any scene with `GhostPuzzleManager` (Level 1), the possessed player gets a random puzzle near their body. Only they can see it:

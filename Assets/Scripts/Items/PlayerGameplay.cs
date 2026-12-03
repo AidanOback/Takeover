@@ -2,8 +2,9 @@ using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
-// Per-player gameplay for levels: right-click item use (Feather clutch, cubes into sockets), holding cranks,
-// riding moving platforms, server-driven respawn teleports, and the ghost-puzzle requests.
+// Per-player gameplay for levels: right-click item use (Feather clutch, cubes and key fragments into sockets,
+// weight stones onto pressure plates), taking stones back (E), holding cranks, riding moving platforms,
+// server-driven respawn teleports, and the ghost-puzzle requests.
 [RequireComponent(typeof(PlayerMovement))]
 public sealed class PlayerGameplay : NetworkBehaviour
 {
@@ -50,6 +51,7 @@ public sealed class PlayerGameplay : NetworkBehaviour
         if (!Ghost && !GameplayInput.Blocked && movement != null && movement.enabled)
         {
             prompt = UpdateCrank();
+            if (prompt == "") prompt = UpdateTakeStone();
             string itemPrompt = UpdateItemUse();
             if (prompt == "") prompt = itemPrompt;
         }
@@ -153,7 +155,64 @@ public sealed class PlayerGameplay : NetworkBehaviour
             }
             return "This socket needs the " + HotbarItems.Name(socket.requiredItem);
         }
+
+        if (item == HotbarItems.WeightStone)
+        {
+            var plate = NearestPlate(stone: false);
+            if (plate != null)
+            {
+                if (click) PlaceStoneServerRpc(plate.index);
+                return "Right-click  •  set the weight stone on the plate";
+            }
+            return "Weight stone  •  right-click next to a pressure plate to hold it down";
+        }
+        if (HotbarItems.IsKeyFragment(item)) return HotbarItems.Name(item) + "  •  take it to the vault on the summit (lost if you die)";
         return "";
+    }
+
+    // ---------------- weight stones ----------------
+    // The closest pressure plate in reach that does (stone = true) or doesn't (false) have a stone on it.
+    private CoopPlate NearestPlate(bool stone)
+    {
+        var course = Level1Course.Instance;
+        if (course == null || !course.IsSpawned || course.Finished) return null;
+        CoopPlate nearest = null;
+        float best = float.MaxValue;
+        foreach (var device in course.devices)
+        {
+            if (!(device is CoopPlate plate) || course.HasStone(plate.index) != stone || !plate.InStoneRange(transform.position)) continue;
+            float d = (plate.transform.position - transform.position).sqrMagnitude;
+            if (d < best) { best = d; nearest = plate; }
+        }
+        return nearest;
+    }
+
+    private string UpdateTakeStone()
+    {
+        var plate = NearestPlate(stone: true);
+        if (plate == null) return "";
+        if (Keyboard.current != null && Keyboard.current.eKey.wasPressedThisFrame) TakeStoneServerRpc(plate.index);
+        return "E  •  take the weight stone";
+    }
+
+    [ServerRpc]
+    private void PlaceStoneServerRpc(int device)
+    {
+        if (GameplayInput.IsGhost(OwnerClientId) || Level1Course.Instance == null) return;
+        Level1Course.Instance.ServerPlaceStone(OwnerClientId, device, inventory);
+    }
+
+    // Players take a stone with E; the possessed-body AI takes one through AITakeStone (WeightStoneHook).
+    [ServerRpc]
+    private void TakeStoneServerRpc(int device)
+    {
+        if (Level1Course.Instance == null) return;
+        Level1Course.Instance.ServerTakeStone(OwnerClientId, device, inventory);
+    }
+
+    public void AITakeStone(int device)
+    {
+        if (IsOwner && IsSpawned && Ghost) TakeStoneServerRpc(device);
     }
 
     private CubeSocket TargetSocket()
@@ -167,9 +226,10 @@ public sealed class PlayerGameplay : NetworkBehaviour
     [ServerRpc]
     private void InsertCubeServerRpc(int socket)
     {
-        if (GameplayInput.IsGhost(OwnerClientId) || Level1Course.Instance == null) return;
+        if (GameplayInput.IsGhost(OwnerClientId) || Level1Course.Instance == null || inventory == null) return;
+        byte item = inventory.SelectedItem;
         if (Level1Course.Instance.ServerTryInsertCube(OwnerClientId, socket, inventory))
-            Level1Course.Instance.ToastRpc(Level1Course.NameOf(OwnerClientId) + " placed a cube", 3);
+            Level1Course.Instance.ToastRpc(Level1Course.NameOf(OwnerClientId) + " placed the " + HotbarItems.Name(item), 3);
     }
 
     private void UseFeather()

@@ -19,6 +19,17 @@ public sealed class Level1Course : NetworkBehaviour
     public Checkpoint[] checkpoints;      // 0 = start
     public BoxCollider finishArea;
 
+    [Header("Key fragments and the vault (sockets with group 1)")]
+    public Transform vaultDoor;
+    public Vector3 vaultOpenOffset = new Vector3(0, -4.8f, 0);
+    public CubePickup[] keyFragmentPrefabs;   // Key fragment I, II, III
+    public Transform[] keyFragmentHomes;      // where each fragment returns when its carrier dies
+
+    [Header("Weight stones (optional helpers)")]
+    public CubePickup weightStonePrefab;
+    public Transform[] stoneSpawnPoints;      // next to the pressure plates
+    [Range(0, 1)] public float stoneSpawnChance = 0.6f;
+
     [Header("Rules")]
     public float lavaSurfaceY = -3f;
     public float voidY = -40f;
@@ -27,6 +38,7 @@ public sealed class Level1Course : NetworkBehaviour
 
     public readonly NetworkVariable<uint> ActiveDevices = new NetworkVariable<uint>(0);
     public readonly NetworkVariable<byte> SocketsFilled = new NetworkVariable<byte>(0);
+    public readonly NetworkVariable<uint> StonesOnPlates = new NetworkVariable<uint>(0);   // bit per device index
     public readonly NetworkVariable<int> TeamCheckpoint = new NetworkVariable<int>(0);
     public readonly NetworkVariable<int> Lives = new NetworkVariable<int>(8);
     public readonly NetworkVariable<int> Deaths = new NetworkVariable<int>(0);
@@ -35,7 +47,27 @@ public sealed class Level1Course : NetworkBehaviour
     public readonly NetworkVariable<GameState> State = new NetworkVariable<GameState>(GameState.Playing);
 
     public bool Finished => IsSpawned && State.Value != GameState.Playing;
-    public bool GateOpen => sockets != null && sockets.Length > 0 && SocketsFilled.Value == (byte)((1 << sockets.Length) - 1);
+    public bool GateOpen => GroupOpen(0);
+    public bool VaultOpen => GroupOpen(1);
+    // Every socket in the group is filled (false if the group has no sockets).
+    public bool GroupOpen(int group)
+    {
+        bool any = false;
+        for (int i = 0; i < sockets.Length; i++)
+        {
+            if (sockets[i] == null || sockets[i].group != group) continue;
+            any = true;
+            if (!IsSocketFilled(i)) return false;
+        }
+        return any;
+    }
+    public int FilledInGroup(int group, out int total)
+    {
+        int filled = 0; total = 0;
+        for (int i = 0; i < sockets.Length; i++)
+            if (sockets[i] != null && sockets[i].group == group) { total++; if (IsSocketFilled(i)) filled++; }
+        return filled;
+    }
     public float ElapsedSeconds => !IsSpawned ? 0 : State.Value != GameState.Playing ? FinishSeconds.Value :
         (float)(NetworkManager.ServerTime.Time - StartTime.Value);
 
@@ -44,8 +76,9 @@ public sealed class Level1Course : NetworkBehaviour
     // A body's feet are about 1.08 m under its centre (the controller's skin keeps it 8 cm off the surface),
     // so a body standing on the lava has its feet this close to it.
     private const float LavaTouch = 0.3f;
-    private float gateProgress;
-    private Vector3 gateClosed;
+    private float gateProgress, vaultProgress;
+    private Vector3 gateClosed, vaultClosed;
+    private float nextFragmentCheck;
     private bool restarting;
     private float graceUntil;
 
@@ -60,6 +93,10 @@ public sealed class Level1Course : NetworkBehaviour
         for (int i = 0; i < sockets.Length; i++) if (sockets[i] != null) sockets[i].index = i;
         for (int i = 0; i < checkpoints.Length; i++) if (checkpoints[i] != null) checkpoints[i].index = i;
         if (gate != null) gateClosed = gate.position;
+        if (vaultDoor != null) vaultClosed = vaultDoor.position;
+        if (keyFragmentPrefabs == null) keyFragmentPrefabs = new CubePickup[0];
+        if (keyFragmentHomes == null) keyFragmentHomes = new Transform[0];
+        if (stoneSpawnPoints == null) stoneSpawnPoints = new Transform[0];
     }
 
     public override void OnNetworkSpawn()
@@ -81,6 +118,7 @@ public sealed class Level1Course : NetworkBehaviour
                 if (inventory != null && inventory.Slots != null)
                     for (int i = 0; i < inventory.Slots.Count; i++) inventory.Slots[i] = HotbarItems.Empty;
             }
+            SpawnWeightStones();
         }
         if (IsClient)
         {
@@ -104,6 +142,7 @@ public sealed class Level1Course : NetworkBehaviour
 
     public bool IsDeviceActive(int index) => IsSpawned && index >= 0 && index < 32 && (ActiveDevices.Value & (1u << index)) != 0;
     public bool IsSocketFilled(int index) => IsSpawned && (SocketsFilled.Value & (1 << index)) != 0;
+    public bool HasStone(int deviceIndex) => IsSpawned && deviceIndex >= 0 && deviceIndex < 32 && (StonesOnPlates.Value & (1u << deviceIndex)) != 0;
 
     public static Transform BodyOf(ulong clientId)
     {
@@ -119,6 +158,7 @@ public sealed class Level1Course : NetworkBehaviour
     {
         if (!IsSpawned) return;
         for (int i = 0; i < devices.Length; i++) if (devices[i] != null) devices[i].ShowActive(IsDeviceActive(i));
+        for (int i = 0; i < devices.Length; i++) if (devices[i] is CoopPlate plate) plate.ShowStone(HasStone(i));
         for (int i = 0; i < sockets.Length; i++) if (sockets[i] != null) sockets[i].ShowFilled(IsSocketFilled(i));
         for (int i = 0; i < checkpoints.Length; i++) if (checkpoints[i] != null) checkpoints[i].ShowReached(i <= TeamCheckpoint.Value);
         if (gate != null)
@@ -128,6 +168,14 @@ public sealed class Level1Course : NetworkBehaviour
             if (before == 0 && gateProgress > 0) { Sfx.Play(Sfx.Id.Clunk, gate.position, 1f); Sfx.Play(Sfx.Id.Rumble, gate.position, 0.6f); }
             gate.position = gateClosed + gateOpenOffset * Mathf.SmoothStep(0, 1, gateProgress);
             if (gateProgress >= 1 && gate.gameObject.activeSelf) gate.gameObject.SetActive(false);
+        }
+        if (vaultDoor != null)
+        {
+            float before = vaultProgress;
+            vaultProgress = Mathf.MoveTowards(vaultProgress, VaultOpen ? 1 : 0, Time.deltaTime / 2.2f);
+            if (before == 0 && vaultProgress > 0) { Sfx.Play(Sfx.Id.Clunk, vaultDoor.position, 1f); Sfx.Play(Sfx.Id.Chime, vaultDoor.position, 1f); }
+            vaultDoor.position = vaultClosed + vaultOpenOffset * Mathf.SmoothStep(0, 1, vaultProgress);
+            if (vaultProgress >= 1 && vaultDoor.gameObject.activeSelf) vaultDoor.gameObject.SetActive(false);
         }
         if (IsServer) ServerUpdate();
     }
@@ -159,6 +207,8 @@ public sealed class Level1Course : NetworkBehaviour
             if (devices[i].ServerHasHolders) bits |= 1u << i;
         }
         if (ActiveDevices.Value != bits) ActiveDevices.Value = bits;
+
+        if (Time.time >= nextFragmentCheck) { nextFragmentCheck = Time.time + 0.5f; ReturnMissingFragments(); }
 
         if (finishArea != null && bodies.Count > 0 && (PossessionManager.Instance == null ||
             PossessionManager.Instance.Phase.Value == PossessionManager.PossessionPhase.None))
@@ -200,8 +250,93 @@ public sealed class Level1Course : NetworkBehaviour
         if (Vector3.Distance(body.position, socket.transform.position) > CubeSocket.UseRange + 1.5f) return false;
         inventory.Slots[inventory.SelectedSlot.Value] = HotbarItems.Empty;
         SocketsFilled.Value = (byte)(SocketsFilled.Value | (1 << socketIndex));
-        if (GateOpen) ToastRpc("The gate is opening!", 0);
+        if (GroupOpen(socket.group)) ToastRpc(socket.group == 1 ? "The vault is open!" : "The gate is opening!", 0);
         return true;
+    }
+
+    // ---------------- weight stones ----------------
+    // Each spot next to a pressure plate has a chance of a stone at the start of the level.
+    private void SpawnWeightStones()
+    {
+        if (weightStonePrefab == null) return;
+        foreach (var spot in stoneSpawnPoints)
+        {
+            if (spot == null || Random.value > stoneSpawnChance) continue;
+            var stone = Instantiate(weightStonePrefab, spot.position, Quaternion.Euler(0, Random.Range(0f, 360f), 0));
+            stone.NetworkObject.Spawn(true);
+        }
+    }
+
+    public bool ServerPlaceStone(ulong clientId, int deviceIndex, HotbarInventory inventory)
+    {
+        if (!IsServer || State.Value != GameState.Playing || deviceIndex < 0 || deviceIndex >= devices.Length || deviceIndex >= 32) return false;
+        if (!(devices[deviceIndex] is CoopPlate plate) || HasStone(deviceIndex)) return false;
+        var body = BodyOf(clientId);
+        if (body == null || inventory == null || inventory.SelectedItem != HotbarItems.WeightStone || !plate.InStoneRange(body.position)) return false;
+        inventory.Slots[inventory.SelectedSlot.Value] = HotbarItems.Empty;
+        StonesOnPlates.Value |= 1u << deviceIndex;
+        return true;
+    }
+
+    public bool ServerTakeStone(ulong clientId, int deviceIndex, HotbarInventory inventory)
+    {
+        if (!IsServer || State.Value != GameState.Playing || !HasStone(deviceIndex)) return false;
+        if (!(devices[deviceIndex] is CoopPlate plate)) return false;
+        var body = BodyOf(clientId);
+        if (body == null || inventory == null || !plate.InStoneRange(body.position)) return false;
+        if (!inventory.TryAddOnServer(HotbarItems.WeightStone)) return false;
+        StonesOnPlates.Value &= ~(1u << deviceIndex);
+        return true;
+    }
+
+    // ---------------- key fragments ----------------
+    // A fragment that is in nobody's hotbar, not lying anywhere and not in the vault goes back home.
+    // (This covers deaths, disconnects and anything else that loses one.)
+    private void ReturnMissingFragments()
+    {
+        for (int k = 0; k < keyFragmentPrefabs.Length && k < keyFragmentHomes.Length; k++)
+        {
+            var prefab = keyFragmentPrefabs[k];
+            if (prefab == null || keyFragmentHomes[k] == null) continue;
+            byte item = prefab.itemId;
+            if (FragmentAccountedFor(item)) continue;
+            var fragment = Instantiate(prefab, keyFragmentHomes[k].position, Quaternion.identity);
+            fragment.NetworkObject.Spawn(true);
+            ToastRpc(HotbarItems.Name(item) + " returned to where it was found", 1);
+        }
+    }
+
+    private bool FragmentAccountedFor(byte item)
+    {
+        for (int i = 0; i < sockets.Length; i++)
+            if (sockets[i] != null && sockets[i].requiredItem == item && IsSocketFilled(i)) return true;
+        foreach (var client in NetworkManager.ConnectedClientsList)
+        {
+            var inventory = client.PlayerObject != null ? client.PlayerObject.GetComponent<HotbarInventory>() : null;
+            if (inventory == null || inventory.Slots == null) continue;
+            foreach (byte slot in inventory.Slots) if (slot == item) return true;
+        }
+        foreach (var pickup in FindObjectsByType<CubePickup>())
+            if (pickup.IsSpawned && pickup.itemId == item) return true;
+        return false;
+    }
+
+    // Key fragments and weight stones don't survive a death.
+    private void StripLostOnDeath(ulong clientId)
+    {
+        var body = BodyOf(clientId);
+        var inventory = body != null ? body.GetComponent<HotbarInventory>() : null;
+        if (inventory == null || inventory.Slots == null) return;
+        bool lostFragment = false;
+        for (int i = 0; i < inventory.Slots.Count; i++)
+        {
+            byte item = inventory.Slots[i];
+            if (!HotbarItems.LostOnDeath(item)) continue;
+            lostFragment |= HotbarItems.IsKeyFragment(item);
+            inventory.Slots[i] = HotbarItems.Empty;
+        }
+        // Put the fragment back right away rather than waiting for the next check.
+        if (lostFragment) ReturnMissingFragments();
     }
 
     // ---------------- deaths and respawns ----------------
@@ -213,6 +348,7 @@ public sealed class Level1Course : NetworkBehaviour
         deathCooldown[clientId] = Time.time + 2f;
         bool possessedBody = GameplayInput.IsGhost(clientId);
         foreach (var device in devices) if (device != null) device.ServerForget(clientId);
+        StripLostOnDeath(clientId);
         if (!possessedBody)
         {
             Deaths.Value++;
