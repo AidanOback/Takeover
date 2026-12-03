@@ -73,10 +73,11 @@ public sealed class TutorialPlayer : NetworkBehaviour
                 nextGhostReport = Time.unscaledTime + 0.05f;
                 GhostLocation.Value = ghostView.transform.position;
             }
-            if (Keyboard.current != null && Keyboard.current.eKey.wasPressedThisFrame)
+            if (Keyboard.current != null && Keyboard.current.eKey.wasPressedThisFrame && !GameplayInput.Blocked)
                 UseGhostSwitch();
         }
-        else if (transform.position.y < course.fallResetY)
+        // Also while possessed: the AI drives the body and can fall too.
+        if (transform.position.y < course.fallResetY)
             movement.TeleportPlayer(course.SpawnPosition(OwnerClientId, HasCheckpoint.Value), course.startSpawn.rotation);
     }
     public bool CanUseGhostSwitch
@@ -85,16 +86,28 @@ public sealed class TutorialPlayer : NetworkBehaviour
         {
             var course = TutorialCourse.Instance;
             if (!IsOwner || !IsSpawned || GameplayInput.Blocked || course == null || !course.IsSpawned ||
-                !course.PossessionTriggered.Value || course.PathRevealed.Value || !GameplayInput.IsGhost(OwnerClientId) ||
-                ghostView == null || !ghostView.isActiveAndEnabled) return false;
-            return Physics.Raycast(ghostView.transform.position, ghostView.transform.forward, out var hit,
-                TutorialCourse.SwitchUseDistance, ~0, QueryTriggerInteraction.Ignore) && hit.collider == course.ghostSwitch;
+                !GameplayInput.IsGhost(OwnerClientId) || ghostView == null || !ghostView.isActiveAndEnabled) return false;
+            return course.AimsAtSwitch(ghostView.transform.position, ghostView.transform.forward);
         }
     }
+
+    private float nextSwitchHint;
     public void UseGhostSwitch()
     {
-        if (!CanUseGhostSwitch) return;
+        var course = TutorialCourse.Instance;
+        if (course == null || ghostView == null || !GameplayInput.IsGhost(OwnerClientId)) return;
+        if (!CanUseGhostSwitch)
+        {
+            // Say why instead of silently ignoring the key.
+            if (Time.unscaledTime < nextSwitchHint || course.ghostSwitch == null) return;
+            nextSwitchHint = Time.unscaledTime + 1f;
+            float distance = Vector3.Distance(ghostView.transform.position, course.ghostSwitch.ClosestPoint(ghostView.transform.position));
+            GameMessageHUD.Show(distance > TutorialCourse.SwitchUseDistance
+                ? "Too far away. Fly to the green switch by the exit (follow the purple beam)."
+                : "Look at the switch, then press E.", 2f);
+            return;
+        }
         GhostLocation.Value = ghostView.transform.position;
-        TutorialCourse.Instance.PressGhostSwitchRpc(ghostView.transform.position, ghostView.transform.forward);
+        course.PressGhostSwitchRpc(ghostView.transform.position, ghostView.transform.forward);
     }
 }

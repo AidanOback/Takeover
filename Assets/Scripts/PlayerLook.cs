@@ -89,7 +89,7 @@ public class PlayerLook : NetworkBehaviour
         if (!IsOwner)
             return;
 
-        if (!canLook || GameplayInput.Blocked)
+        if (!canLook || GameplayInput.Blocked || GameplayInput.LookFrozen)
             return;
 
         Vector2 lookInput = lookAction.action.ReadValue<Vector2>();

@@ -15,6 +15,7 @@ public class GhostMovement : MonoBehaviour
 
     private float pitch;
     private bool ghostEnabled;
+    private float nextIgnoreBodies;
 
     private void Awake()
     {
@@ -32,11 +33,33 @@ public class GhostMovement : MonoBehaviour
 
     private void Update()
     {
-        if (!ghostEnabled || GameplayInput.Blocked)
+        if (!ghostEnabled)
+            return;
+
+        // Refreshed now and then: a teleport re-enables a body's controller, which forgets ignored pairs.
+        if (Time.unscaledTime >= nextIgnoreBodies)
+            IgnoreBodies();
+
+        if (GameplayInput.Blocked)
             return;
 
         HandleLook();
         HandleMovement();
+    }
+
+    // A ghost passes through bodies. Otherwise the possessed body (driven by the AI on this machine)
+    // walks into its own invisible ghost and gets stuck on thin air.
+    private void IgnoreBodies()
+    {
+        nextIgnoreBodies = Time.unscaledTime + 0.5f;
+        if (controller == null || !controller.enabled)
+            return;
+        foreach (var body in FindObjectsByType<PlayerMovement>())
+        {
+            var bodyCollider = body.GetComponent<CharacterController>();
+            if (bodyCollider != null && bodyCollider.enabled)
+                Physics.IgnoreCollision(controller, bodyCollider, true);
+        }
     }
 
     public void SetGhostEnabled(bool enabled)
@@ -45,6 +68,9 @@ public class GhostMovement : MonoBehaviour
 
         if (controller != null)
             controller.enabled = enabled;
+
+        if (enabled)
+            IgnoreBodies();
 
         if (ghostCamera != null)
             ghostCamera.enabled = enabled;

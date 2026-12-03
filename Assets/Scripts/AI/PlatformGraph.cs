@@ -1,0 +1,292 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Takeover.AI
+{
+    public enum EdgeKind : byte { Walk, Drop, Jump }
+
+    public struct GraphEdge
+    {
+        public int to;
+        public float cost;
+        public EdgeKind kind;
+    }
+
+    public sealed class GraphNode
+    {
+        public int id;
+        public Vector3 position;     // standing point on top of a surface
+        public Collider surface;
+        public bool edge;            // at least one horizontal neighbour is missing (a ledge)
+        public readonly List<GraphEdge> edges = new List<GraphEdge>(8);
+        public bool Usable => surface != null && surface.enabled && surface.gameObject.activeInHierarchy;
+    }
+
+    // Navigation graph for parkour courses, built by sampling the level's colliders.
+    // Nodes are standable points on a grid; edges are walks, drops off ledges and jumps across gaps.
+    // A jump edge is added only when the player's own jump physics can make it and the arc is clear.
+    // NavMesh can't cross gaps between platforms without hand-placed links, which is why this exists.
+    public sealed class PlatformGraph
+    {
+        public static PlatformGraph Current { get; private set; }
+        private static bool dirty = true;
+
+        public const float Cell = 1f;
+        public const float AgentRadius = 0.45f;
+        public const float AgentHeight = 1.9f;
+        public static float StepHeight = 0.28f; // set from the CharacterController's stepOffset
+        public const float MaxDrop = 5f;
+        public const float MaxBounds = 400f;
+
+        public readonly List<GraphNode> nodes = new List<GraphNode>();
+        private readonly Dictionary<long, List<int>> columns = new Dictionary<long, List<int>>();
+        private Vector3 origin;
+        public float BuildMilliseconds { get; private set; }
+        public int EdgeCount { get; private set; }
+
+        // Call when platforms appear, disappear or move for good (for example a revealed path).
+        public static void Invalidate() => dirty = true;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStatics() { Current = null; dirty = true; }
+
+        public static PlatformGraph Get(float jumpVelocity, float gravity, float runSpeed, float stepOffset)
+        {
+            StepHeight = Mathf.Max(0.05f, stepOffset - 0.02f);
+            if (Current == null || dirty)
+            {
+                Current = new PlatformGraph();
+                Current.Build(jumpVelocity, gravity, runSpeed);
+                dirty = false;
+            }
+            return Current;
+        }
+
+        private static long Key(int x, int z) => ((long)x << 32) ^ (uint)z;
+        private (int, int) CellOf(Vector3 p) => (Mathf.FloorToInt((p.x - origin.x) / Cell), Mathf.FloorToInt((p.z - origin.z) / Cell));
+
+        private static bool Ignored(Collider c) =>
+            c == null || c.isTrigger || c.GetComponentInParent<PlayerMovement>() != null || c.GetComponentInParent<CubePickup>() != null;
+
+        private void Build(float jumpVelocity, float gravity, float runSpeed)
+        {
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            Bounds bounds = default;
+            bool any = false;
+            foreach (var c in Object.FindObjectsByType<Collider>())
+            {
+                if (Ignored(c) || !c.enabled || !c.gameObject.activeInHierarchy) continue;
+                if (c.bounds.size.x > MaxBounds || c.bounds.size.z > MaxBounds) continue; // skip huge kill floors
+                if (!any) { bounds = c.bounds; any = true; } else bounds.Encapsulate(c.bounds);
+            }
+            if (!any) return;
+            origin = new Vector3(bounds.min.x, 0, bounds.min.z);
+            int width = Mathf.CeilToInt(bounds.size.x / Cell), depth = Mathf.CeilToInt(bounds.size.z / Cell);
+            float top = bounds.max.y + 2f, length = bounds.size.y + 4f;
+
+            // 1. Sample standable points, several per column for stacked platforms.
+            var overlap = new Collider[8];
+            for (int x = 0; x < width; x++)
+            for (int z = 0; z < depth; z++)
+            {
+                var start = new Vector3(origin.x + (x + 0.5f) * Cell, top, origin.z + (z + 0.5f) * Cell);
+                var hits = Physics.RaycastAll(start, Vector3.down, length, ~0, QueryTriggerInteraction.Ignore);
+                foreach (var hit in hits)
+                {
+                    if (Ignored(hit.collider) || hit.normal.y < 0.7f || KillZone.IsKillCollider(hit.collider)) continue;
+                    Vector3 p = hit.point;
+                    if (p.y < LevelRules.KillHeight + 0.5f || !Clear(p, overlap) || InKillVolume(p, overlap)) continue;
+                    var node = new GraphNode { id = nodes.Count, position = p, surface = hit.collider };
+                    nodes.Add(node);
+                    long key = Key(x, z);
+                    if (!columns.TryGetValue(key, out var list)) columns[key] = list = new List<int>(2);
+                    list.Add(node.id);
+                }
+            }
+
+            // 2. Walk, hop-up and drop edges between neighbouring columns.
+            float climbLimit = jumpVelocity * jumpVelocity / (-2f * gravity) - 0.3f;
+            foreach (var node in nodes)
+            {
+                var (cx, cz) = CellOf(node.position);
+                int walkNeighbours = 0;
+                for (int dx = -1; dx <= 1; dx++)
+                for (int dz = -1; dz <= 1; dz++)
+                {
+                    if (dx == 0 && dz == 0) continue;
+                    if (!columns.TryGetValue(Key(cx + dx, cz + dz), out var list)) continue;
+                    foreach (int otherId in list)
+                    {
+                        var other = nodes[otherId];
+                        float dy = other.position.y - node.position.y;
+                        if (Mathf.Abs(dy) <= StepHeight)
+                        {
+                            if (Blocked(node.position, other.position)) continue;
+                            walkNeighbours++;
+                            Add(node, other, Flat(node.position, other.position), EdgeKind.Walk);
+                        }
+                        else if (dy > StepHeight && dy <= climbLimit && !Blocked(node.position + Vector3.up * dy, other.position))
+                        {
+                            // Too high to walk up, low enough to hop onto.
+                            Add(node, other, Flat(node.position, other.position) + 1.5f, EdgeKind.Jump);
+                        }
+                    }
+                }
+                node.edge = walkNeighbours < 8;
+            }
+
+            // Ledges drop to anything below within reach.
+            foreach (var node in nodes)
+            {
+                if (!node.edge) continue;
+                var (cx, cz) = CellOf(node.position);
+                for (int dx = -2; dx <= 2; dx++)
+                for (int dz = -2; dz <= 2; dz++)
+                {
+                    if (!columns.TryGetValue(Key(cx + dx, cz + dz), out var list)) continue;
+                    foreach (int otherId in list)
+                    {
+                        var other = nodes[otherId];
+                        float drop = node.position.y - other.position.y;
+                        if (drop <= StepHeight || drop > MaxDrop || Blocked(node.position + Vector3.up * 0.2f, other.position + Vector3.up * drop)) continue;
+                        Add(node, other, Flat(node.position, other.position) + drop * 0.5f + 0.5f, EdgeKind.Drop);
+                    }
+                }
+            }
+
+            // 3. Jump edges between ledges, limited by the player's real jump arc.
+            var edgeNodes = nodes.FindAll(n => n.edge);
+            float maxReach = MaxJumpDistance(jumpVelocity, gravity, runSpeed, 0f);
+            int radius = Mathf.CeilToInt(maxReach / Cell);
+            var best = new int[16];
+            var bestDistance = new float[16];
+            foreach (var a in edgeNodes)
+            {
+                for (int i = 0; i < 16; i++) { best[i] = -1; bestDistance[i] = float.MaxValue; }
+                var (cx, cz) = CellOf(a.position);
+                for (int dx = -radius; dx <= radius; dx++)
+                for (int dz = -radius; dz <= radius; dz++)
+                {
+                    if (!columns.TryGetValue(Key(cx + dx, cz + dz), out var list)) continue;
+                    foreach (int bId in list)
+                    {
+                        var b = nodes[bId];
+                        if (!b.edge || b == a) continue;
+                        float distance = Flat(a.position, b.position);
+                        float dy = b.position.y - a.position.y;
+                        if (distance < 1.6f || dy < -MaxDrop || distance > MaxJumpDistance(jumpVelocity, gravity, runSpeed, dy)) continue;
+                        Vector3 flat = b.position - a.position; flat.y = 0;
+                        int bucket = Mathf.FloorToInt((Mathf.Atan2(flat.z, flat.x) + Mathf.PI) / (2 * Mathf.PI) * 16) & 15;
+                        if (distance >= bestDistance[bucket] || !IsGap(a.position, b.position)) continue;
+                        if (!ArcClear(a.position, b.position, jumpVelocity, gravity)) continue;
+                        best[bucket] = bId; bestDistance[bucket] = distance;
+                    }
+                }
+                for (int i = 0; i < 16; i++)
+                    if (best[i] >= 0) Add(a, nodes[best[i]], bestDistance[i] * 1.4f + 2f, EdgeKind.Jump);
+            }
+            BuildMilliseconds = (float)timer.Elapsed.TotalMilliseconds;
+        }
+
+        private void Add(GraphNode from, GraphNode to, float cost, EdgeKind kind)
+        {
+            from.edges.Add(new GraphEdge { to = to.id, cost = cost, kind = kind });
+            EdgeCount++;
+        }
+
+        private static float Flat(Vector3 a, Vector3 b) { a.y = 0; b.y = 0; return Vector3.Distance(a, b); }
+
+        // Horizontal distance coverable by a running jump that lands dy higher (negative = lower).
+        public static float MaxJumpDistance(float jumpVelocity, float gravity, float runSpeed, float dy)
+        {
+            float g = -gravity;
+            float apex = jumpVelocity * jumpVelocity / (2 * g);
+            if (dy > apex - 0.25f) return 0;
+            // Time to come back down to height dy after the apex.
+            float t = jumpVelocity / g + Mathf.Sqrt(2 * (apex - dy) / g);
+            return runSpeed * 0.75f * t; // margin for acceleration smoothing and imperfect takeoff
+        }
+
+        private static bool Clear(Vector3 p, Collider[] buffer)
+        {
+            int count = Physics.OverlapCapsuleNonAlloc(p + Vector3.up * (AgentRadius + 0.1f), p + Vector3.up * (AgentHeight - AgentRadius),
+                AgentRadius * 0.8f, buffer, ~0, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < count; i++) if (!Ignored(buffer[i])) return false;
+            return true;
+        }
+
+        private static bool InKillVolume(Vector3 p, Collider[] buffer)
+        {
+            int count = Physics.OverlapSphereNonAlloc(p + Vector3.up * 0.5f, 0.4f, buffer, ~0, QueryTriggerInteraction.Collide);
+            for (int i = 0; i < count; i++) if (KillZone.IsKillCollider(buffer[i])) return true;
+            return false;
+        }
+
+        private static bool Blocked(Vector3 a, Vector3 b)
+        {
+            Vector3 up = Vector3.up * 0.9f;
+            foreach (var hit in Physics.RaycastAll(a + up, (b - a).normalized, Vector3.Distance(a, b), ~0, QueryTriggerInteraction.Ignore))
+                if (!Ignored(hit.collider)) return true;
+            return false;
+        }
+
+        // True when the ground between a and b is missing or far below: the two are not just walkable neighbours.
+        private static bool IsGap(Vector3 a, Vector3 b)
+        {
+            for (float t = 0.35f; t <= 0.65f; t += 0.15f)
+            {
+                Vector3 p = Vector3.Lerp(a, b, t);
+                float expected = p.y;
+                if (Physics.Raycast(p + Vector3.up * 1f, Vector3.down, out var hit, 1f + StepHeight + 0.3f, ~0, QueryTriggerInteraction.Ignore) &&
+                    !Ignored(hit.collider) && !KillZone.IsKillCollider(hit.collider) && hit.point.y > expected - StepHeight - 0.3f)
+                    continue;
+                return true;
+            }
+            return false;
+        }
+
+        // Sample the parabola for walls and low ceilings.
+        private static bool ArcClear(Vector3 a, Vector3 b, float jumpVelocity, float gravity)
+        {
+            float g = -gravity;
+            float dy = b.y - a.y;
+            float apex = jumpVelocity * jumpVelocity / (2 * g);
+            float flight = jumpVelocity / g + Mathf.Sqrt(Mathf.Max(0, 2 * (apex - dy) / g));
+            Vector3 previous = a + Vector3.up * 1f;
+            for (int i = 1; i <= 6; i++)
+            {
+                float t = flight * i / 6f;
+                Vector3 p = Vector3.Lerp(a, b, i / 6f);
+                p.y = a.y + jumpVelocity * t - 0.5f * g * t * t + 1f;
+                if (i == 6) p.y = b.y + 1f;
+                foreach (var hit in Physics.SphereCastAll(previous, 0.3f, (p - previous).normalized, Vector3.Distance(previous, p), ~0, QueryTriggerInteraction.Ignore))
+                    if (!Ignored(hit.collider)) return false;
+                previous = p;
+            }
+            return true;
+        }
+
+        public int Nearest(Vector3 position, float maxDistance = 3f)
+        {
+            var (cx, cz) = CellOf(position);
+            int r = Mathf.CeilToInt(maxDistance / Cell);
+            int best = -1;
+            float bestScore = float.MaxValue;
+            for (int dx = -r; dx <= r; dx++)
+            for (int dz = -r; dz <= r; dz++)
+            {
+                if (!columns.TryGetValue(Key(cx + dx, cz + dz), out var list)) continue;
+                foreach (int id in list)
+                {
+                    var node = nodes[id];
+                    if (!node.Usable) continue;
+                    Vector3 d = node.position - position;
+                    // Prefer the surface under the feet over one overhead or far below.
+                    float score = new Vector2(d.x, d.z).sqrMagnitude + (d.y > 0.6f ? 50f : 0f) + Mathf.Abs(d.y) * 2f;
+                    if (score < bestScore && d.sqrMagnitude <= maxDistance * maxDistance + 4f) { bestScore = score; best = id; }
+                }
+            }
+            return best;
+        }
+    }
+}

@@ -488,6 +488,9 @@ GameObject:
   - component: {fileID: 6023685511512769754}
   - component: {fileID: 2414708714524175836}
   - component: {fileID: 5213228890002090840}
+  - component: {fileID: 2496321276239698265}
+  - component: {fileID: 5080982199364043978}
+  - component: {fileID: 6393196847348246135}
   m_Layer: 0
   m_Name: Player
   m_TagString: Untagged
@@ -694,6 +697,8 @@ MonoBehaviour:
   jumpHeight: 1.5
   movementSmoothTime: 0.1
   speedSmoothTime: 0.15
+  groundKnockbackDrag: 7
+  airKnockbackDrag: 1.2
   moveAction: {fileID: -3586300838946710316, guid: eadb49301e93b664ba0626454eec1d8d, type: 3}
   jumpAction: {fileID: 1519744640348897255, guid: eadb49301e93b664ba0626454eec1d8d, type: 3}
   sprintAction: {fileID: 411785952690420405, guid: eadb49301e93b664ba0626454eec1d8d, type: 3}
@@ -894,6 +899,59 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::TutorialPlayer
   ShowTopMostFoldoutHeaderGroup: 1
+--- !u!114 &2496321276239698265
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 5609473994145479150}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e41f330e805ce7941b2a897756e9441c, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerCombat
+  ShowTopMostFoldoutHeaderGroup: 1
+  pushForce: 11
+  pushLift: 4.5
+  cooldown: 0.7
+  aimCone: 45
+--- !u!114 &5080982199364043978
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 5609473994145479150}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c6202caf6c04b334fae9cbbb5999c203, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerVitals
+  ShowTopMostFoldoutHeaderGroup: 1
+--- !u!114 &6393196847348246135
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 5609473994145479150}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b2f805ea8a3b2524a9fa4dc33df60866, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PossessedBodyAI
+  ShowTopMostFoldoutHeaderGroup: 1
+  patienceCalm: 14
+  patienceAggressive: 5
+  retryCalm: 10
+  retryAggressive: 3.5
+  thresholdCalm: 0.6
+  thresholdAggressive: 0.25
+  witnessPenalty: 0.35
+  chaseTimeout: 9
+  arriveRadius: 0.55
+  turnSpeed: 480
 --- !u!1 &5706641278725112584
 GameObject:
   m_ObjectHideFlags: 0

@@ -142,10 +142,13 @@ public class PlayerPossession : NetworkBehaviour
 
     private void SetNormalControls(bool enabled)
     {
+        // With an AI brain on the body, movement stays on and the AI drives it instead of the keyboard.
+        bool aiDrivesBody = GetComponent<PossessedBodyAI>() != null;
         foreach (Behaviour component in disableWhileGhost)
         {
-            if (component != null)
-                component.enabled = enabled;
+            if (component == null || (aiDrivesBody && component is PlayerMovement))
+                continue;
+            component.enabled = enabled;
         }
     }
 }

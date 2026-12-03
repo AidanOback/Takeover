@@ -1,0 +1,79 @@
+using Unity.Netcode;
+using UnityEngine;
+
+// Owner-side death and checkpoint detection for a player's body (including a possessed body
+// driven by the AI). The owner reports; the server (TeamDirector) decides what happens.
+// Inactive in the tutorial, which has its own fall recovery.
+public sealed class PlayerVitals : NetworkBehaviour
+{
+    private const float CheckInterval = 0.05f;
+    private static readonly Collider[] overlap = new Collider[16];
+
+    private PlayerMovement movement;
+    private CharacterController controller;
+    private float nextCheck;
+    private float deadUntil;
+
+    public bool AwaitingRespawn => Time.time < deadUntil;
+
+    private void Awake()
+    {
+        movement = GetComponent<PlayerMovement>();
+        controller = GetComponent<CharacterController>();
+    }
+
+    private void Update()
+    {
+        if (!IsOwner || !IsSpawned || PossessionManager.InTutorial || Time.time < nextCheck || AwaitingRespawn) return;
+        nextCheck = Time.time + CheckInterval;
+
+        if (transform.position.y < LevelRules.KillHeight) { Die(); return; }
+
+        Vector3 center = transform.TransformPoint(controller.center);
+        float half = Mathf.Max(0, controller.height * 0.5f - controller.radius);
+        int count = Physics.OverlapCapsuleNonAlloc(center + Vector3.up * half, center - Vector3.up * (half + 0.08f),
+            controller.radius + 0.05f, overlap, ~0, QueryTriggerInteraction.Collide);
+        for (int i = 0; i < count; i++)
+        {
+            var hit = overlap[i];
+            if (hit == null || hit.transform.IsChildOf(transform)) continue;
+            if (KillZone.IsKillCollider(hit)) { Die(); return; }
+            var checkpoint = hit.GetComponent<Checkpoint>();
+            if (checkpoint != null && !GameplayInput.IsGhost(OwnerClientId) &&
+                PossessionManager.Instance != null && checkpoint.index > PossessionManager.Instance.TeamCheckpoint.Value)
+                ReachedCheckpointRpc(checkpoint.index);
+        }
+    }
+
+    private void Die()
+    {
+        // Hold still until the server answers; resend if the answer never comes.
+        deadUntil = Time.time + 2f;
+        DiedRpc();
+    }
+
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+    private void DiedRpc() => TeamDirector.OnPlayerDied(OwnerClientId);
+
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+    private void ReachedCheckpointRpc(int index)
+    {
+        var position = transform.position;
+        foreach (var checkpoint in Checkpoint.All)
+            if (checkpoint.index == index && checkpoint.GetComponent<Collider>().bounds.SqrDistance(position) < 9f)
+            {
+                TeamDirector.OnCheckpointReached(OwnerClientId, index);
+                return;
+            }
+    }
+
+    [Rpc(SendTo.Owner)]
+    public void RespawnRpc(int checkpoint)
+    {
+        Vector3 position = LevelRules.SpawnPosition(checkpoint, OwnerClientId, out var rotation);
+        movement.TeleportPlayer(position, rotation);
+        deadUntil = Time.time + 0.3f;
+        var ai = GetComponent<PossessedBodyAI>();
+        if (ai != null) ai.OnRespawned();
+    }
+}

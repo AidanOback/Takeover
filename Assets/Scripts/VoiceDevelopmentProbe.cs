@@ -66,8 +66,8 @@ public sealed class VoiceDevelopmentProbe : MonoBehaviour
         yield return new WaitForSecondsRealtime(0.4f);
         actor.UseGhostSwitch();
         yield return new WaitForSecondsRealtime(0.4f);
-        if (!course.PathRevealed.Value || GameplayInput.IsGhost(actor.OwnerClientId)) Debug.LogError("PROBE tutorial remote switch failed");
-        else Debug.Log("PROBE PASS remote ghost used switch, path revealed and body restored");
+        if (GameplayInput.IsGhost(actor.OwnerClientId)) Debug.LogError("PROBE tutorial remote switch failed");
+        else Debug.Log("PROBE PASS remote ghost used switch and body restored");
     }
     private IEnumerator ExchangeItem(ulong id)
     {

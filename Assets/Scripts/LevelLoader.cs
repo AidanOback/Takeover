@@ -15,6 +15,10 @@ public class LevelLoader : MonoBehaviour
         if (Keyboard.current == null || GameplayInput.Blocked || TutorialCourse.Instance != null)
             return;
 
+        // Host test key: K loads Aidan's AI test course.
+        if (Keyboard.current.kKey.wasPressedThisFrame && NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer)
+            NetworkManager.Singleton.SceneManager.LoadScene("AITestCourse", LoadSceneMode.Single);
+
         if (Keyboard.current.lKey.wasPressedThisFrame)
         {
             Debug.Log("L WAS PRESSED");

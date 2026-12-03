@@ -52,23 +52,24 @@ public static class TutorialPlayValidation
         PossessionManager.Instance.FinishGhostTaskRpc();
         if (!GameplayInput.IsGhost(actor.OwnerClientId)) { Fail("F shortcut bypassed tutorial"); yield break; }
         course.PressGhostSwitchRpc(actor.GhostLocation.Value, Vector3.forward);
-        if (course.PathRevealed.Value) { Fail("Distant ghost pressed switch"); yield break; }
+        if (!GameplayInput.IsGhost(actor.OwnerClientId)) { Fail("Distant ghost pressed switch"); yield break; }
         GhostMovement ghost = null;
         foreach (var candidate in Object.FindObjectsByType<GhostMovement>())
             if (candidate.GetComponentInChildren<Camera>(true).isActiveAndEnabled) { ghost = candidate; break; }
         if (ghost == null) { Fail("Local ghost camera missing"); yield break; }
         var ghostController = ghost.GetComponent<CharacterController>();
         var camera = ghost.GetComponentInChildren<Camera>(true);
+        // Fly to the switch and look a little to the side of it: aiming is meant to be forgiving.
         Vector3 eye = course.ghostSwitch.bounds.center + new Vector3(0, 0.5f, -2);
         ghostController.enabled = false;
         ghost.transform.SetPositionAndRotation(eye - camera.transform.localPosition, Quaternion.identity);
         ghostController.enabled = true;
-        camera.transform.rotation = Quaternion.LookRotation(course.ghostSwitch.bounds.center - camera.transform.position);
+        camera.transform.rotation = Quaternion.LookRotation(course.ghostSwitch.bounds.center + new Vector3(0.45f, -0.2f, 0) - camera.transform.position);
         float pitch = camera.transform.localEulerAngles.x;
         typeof(GhostMovement).GetField("pitch", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).SetValue(ghost, pitch);
         Physics.SyncTransforms();
         yield return new WaitForSecondsRealtime(0.15f);
-        if (!actor.CanUseGhostSwitch) { Fail("Aimed ghost cannot use switch"); yield break; }
+        if (!actor.CanUseGhostSwitch) { Fail("Ghost looking at the switch cannot use it"); yield break; }
         var hud = Object.FindAnyObjectByType<HotbarHUD>();
         if (hud.transform.Find("Pickup action").GetComponent<UnityEngine.UI.Text>().text != "E") { Fail("Ghost E prompt missing"); yield break; }
         ghost.transform.rotation = Quaternion.Euler(0, 180, 0);
@@ -80,10 +81,19 @@ public static class TutorialPlayValidation
         Keys(Key.E);
         yield return new WaitForSecondsRealtime(0.2f);
         Keys();
-        if (!course.PathRevealed.Value || !course.revealedGround.activeSelf || GameplayInput.IsGhost(actor.OwnerClientId) || GameVoiceChat.PossessionMuted)
-        { Fail("E interaction did not reveal path and restore body/voice"); yield break; }
+        if (GameplayInput.IsGhost(actor.OwnerClientId) || GameVoiceChat.PossessionMuted)
+        { Fail("E interaction did not restore body/voice"); yield break; }
         if (actor.CanUseGhostSwitch) { Fail("Switch prompt remains after use"); yield break; }
-        Result = "E interaction passed; jumping across revealed path";
+        // Team task: stand on the bridge plate until the charge is full.
+        Result = "Charging the bridge on the plate";
+        var plate = course.plates[0];
+        movement.TeleportPlayer(plate.OperatePosition + Vector3.up * LevelRules.PivotHeight, Quaternion.identity);
+        float chargeUntil = Time.unscaledTime + course.chargeSeconds + 6f;
+        while (!course.PathRevealed.Value && Time.unscaledTime < chargeUntil) yield return null;
+        if (!course.PathRevealed.Value || !course.revealedGround.activeSelf) { Fail("Standing on the plate did not charge the bridge; charge=" + course.Charge.Value); yield break; }
+        movement.TeleportPlayer(course.checkpointSpawn.position, Quaternion.identity);
+        yield return new WaitForSecondsRealtime(0.3f);
+        Result = "Ghost switch and bridge charge passed; jumping across revealed path";
         Keys(Key.W);
         while (movement.transform.position.z < 23.4f) yield return null;
         Keys();
@@ -114,7 +124,7 @@ public static class TutorialPlayValidation
         if (SceneManager.GetActiveScene().name != "Level1" || Object.FindAnyObjectByType<TutorialFinishedMessage>() == null)
         { Fail("Finish pad/next-level completion message failed"); yield break; }
         ScreenCapture.CaptureScreenshot("Logs/FeatureValidation/tutorial-finished.png");
-        Result = "PASS: fall recovery, all six physical jumps, automatic possession, shortcut/range checks, targeted E prompt, looking-away dismissal, real E interaction, bridge reveal, voice restoration, green-pad transition and tutorial finished message.";
+        Result = "PASS: fall recovery, all six physical jumps, automatic possession, shortcut/range checks, forgiving targeted E prompt, looking-away dismissal, real E interaction, plate bridge charge, voice restoration, green-pad transition and tutorial finished message.";
         Debug.Log(Result);
     }
     private static void Fail(string message) { Keys(); Result = "FAIL: " + message; Debug.LogError(Result); }
