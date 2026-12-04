@@ -3,8 +3,12 @@ using UnityEngine;
 
 // Pressure plate: active while enough bodies stand on it (one, unless requiredBodies says more).
 // With lingerSeconds it is a timed switch: it stays on for a while after everyone steps off.
+// A weight stone sitting on it counts as one body.
 public sealed class CoopPlate : CoopDevice
 {
+    // Stands in for "a stone is holding it" in the server's holder list (never a real client id).
+    public const ulong StoneHolder = ulong.MaxValue - 1;
+    public const float StoneUseRange = 2.8f;   // how close (body centre to plate centre) to place or take a stone
     public Transform top;           // the visible pad that sinks when pressed
     public Vector2 size = new Vector2(2.4f, 2.4f);
     public Renderer glow;
@@ -17,6 +21,7 @@ public sealed class CoopPlate : CoopDevice
     private Vector3 topStart;
     private float nextLabel, lastFullAt = -999f;
     private string shownText;
+    private GameObject stoneVisual;
 
     public override bool HeldByStanding => true;
     public int Needed => Course != null ? Course.Required(requiredBodies) : Mathf.Max(1, requiredBodies);
@@ -44,6 +49,37 @@ public sealed class CoopPlate : CoopDevice
         holders.Clear();
         foreach (var body in bodies)
             if (BodyOnPlate(body.Value)) holders.Add(body.Key);
+        if (Course != null && Course.HasStone(index)) holders.Add(StoneHolder);
+    }
+
+    public bool InStoneRange(Vector3 body)
+    {
+        Vector3 delta = body - transform.position;
+        float vertical = Mathf.Abs(delta.y);
+        delta.y = 0;
+        return delta.magnitude <= StoneUseRange && vertical < 2.5f;
+    }
+
+    // Everyone: show or hide the stone sitting on the plate.
+    public void ShowStone(bool present)
+    {
+        if (present == (stoneVisual != null)) return;
+        if (present)
+        {
+            stoneVisual = RuntimeArt.Visual(PrimitiveType.Sphere, transform, new Vector3(0, 0.4f, 0), new Vector3(0.95f, 0.7f, 0.85f),
+                RuntimeArt.Lit(HotbarItems.Color(HotbarItems.WeightStone)));
+            if (started)
+            {
+                Sfx.Play(Sfx.Id.Clunk, transform.position, 0.9f);
+                RuntimeArt.Burst(transform.position + Vector3.up * 0.2f, new Color(0.6f, 0.55f, 0.5f), 18, 2f, 0.2f, 0.8f, 1f);
+            }
+        }
+        else
+        {
+            Destroy(stoneVisual);
+            stoneVisual = null;
+            if (started) Sfx.Play(Sfx.Id.Pickup, transform.position, 0.8f);
+        }
     }
 
     public override void ShowActive(bool value)
@@ -56,7 +92,12 @@ public sealed class CoopPlate : CoopDevice
         if (started) Sfx.Play(Sfx.Id.Click, transform.position, 0.7f);
     }
 
-    private void Awake() { if (top != null) topStart = top.localPosition; }
+    private void Awake()
+    {
+        if (top != null) topStart = top.localPosition;
+        // Lets the possessed-body AI "guard" a stone on this plate and pick it up at the worst moment.
+        if (GetComponent<WeightStoneHook>() == null) gameObject.AddComponent<WeightStoneHook>();
+    }
     private void Start() { bool value = shownActive; ShowActive(value); started = true; }
 
     // The label, without words: a dot per person it needs (filled as they step on), or the seconds it stays on.
@@ -64,7 +105,7 @@ public sealed class CoopPlate : CoopDevice
     {
         if (label == null || Time.time < nextLabel) return;
         nextLabel = Time.time + 0.12f;
-        int need = Needed, on = need > 1 || Linger > 0 ? BodiesOnPlate() : 0;
+        int need = Needed, on = need > 1 || Linger > 0 ? BodiesOnPlate() + (Course != null && Course.HasStone(index) ? 1 : 0) : 0;
         if (on >= need) lastFullAt = Time.time;
         string text; Color tint = Color.white;
         if (need > 1 && on < need && !(shownActive && on == 0)) { text = WorldLabel.Dots(on, need); if (on > 0) tint = activeColor; }

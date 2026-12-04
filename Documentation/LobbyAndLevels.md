@@ -43,8 +43,8 @@ Every room was checked for ways round the count:
 There are no lives and no game over. When anyone dies, the level starts over for the whole team (`Level1Course.ServerResetLevel`):
 
 - everyone is back at the start, with an empty hotbar;
-- every pickup is back where it began, and cubes that were dropped are removed;
-- sockets are empty, the gate is shut, locks and the colour code are undone, bridges are down;
+- every pickup is back where it began (cubes, feathers, Level 1's key fragments and weight stones), and anything that was dropped is removed;
+- sockets are empty, the gate and Level 1's vault are shut, stones are off the plates, locks and the colour code are undone, bridges are down;
 - the clock restarts. Only the count of deaths carries on.
 
 A possessed body never dies. If it falls, it is put back on the last solid floor the AI stood on, and nothing is reset.

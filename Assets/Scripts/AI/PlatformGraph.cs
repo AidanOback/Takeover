@@ -82,12 +82,13 @@ namespace Takeover.AI
             return Current;
         }
 
-        // Changes with the level, and when something that blocks the way is gone for good (Level 1's gate has opened).
+        // Changes with the level, and when something that blocks the way opens or shuts (the cube gate, the vault door).
         private static int WorldVersion()
         {
             var course = Level1Course.Instance;
             int gate = course != null && course.gate != null && course.gate.gameObject.activeSelf ? 1 : 0;
-            return unchecked(UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetHashCode() * 2 + gate);
+            int vault = course != null && course.vaultDoor != null && course.vaultDoor.gameObject.activeSelf ? 1 : 0;
+            return unchecked(UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetHashCode() * 4 + gate * 2 + vault);
         }
 
         // Keep the nodes that ride moving platforms where their platforms are.

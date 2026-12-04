@@ -21,6 +21,17 @@ public sealed class Level1Course : NetworkBehaviour
     public Checkpoint[] checkpoints;      // 0 = start
     public BoxCollider finishArea;
 
+    [Header("Key fragments and the vault (sockets with group 1)")]
+    public Transform vaultDoor;
+    public Vector3 vaultOpenOffset = new Vector3(0, -4.8f, 0);
+    public CubePickup[] keyFragmentPrefabs;   // Key fragment I, II, III
+    public Transform[] keyFragmentHomes;      // where each fragment returns when its carrier dies
+
+    [Header("Weight stones (optional helpers)")]
+    public CubePickup weightStonePrefab;
+    public Transform[] stoneSpawnPoints;      // next to the pressure plates
+    [Range(0, 1)] public float stoneSpawnChance = 0.6f;
+
     [Header("Rules")]
     public float lavaSurfaceY = -3f;
     public float voidY = -40f;
@@ -41,6 +52,7 @@ public sealed class Level1Course : NetworkBehaviour
 
     public readonly NetworkVariable<uint> ActiveDevices = new NetworkVariable<uint>(0);
     public readonly NetworkVariable<byte> SocketsFilled = new NetworkVariable<byte>(0);
+    public readonly NetworkVariable<uint> StonesOnPlates = new NetworkVariable<uint>(0);   // bit per device index
     public readonly NetworkVariable<int> TeamCheckpoint = new NetworkVariable<int>(0);
     public readonly NetworkVariable<int> Deaths = new NetworkVariable<int>(0);
     public readonly NetworkVariable<double> StartTime = new NetworkVariable<double>(0);
@@ -53,7 +65,27 @@ public sealed class Level1Course : NetworkBehaviour
     public readonly NetworkVariable<ulong> DeviceStates = new NetworkVariable<ulong>(0);
 
     public bool Finished => IsSpawned && State.Value != GameState.Playing;
-    public bool GateOpen => sockets != null && sockets.Length > 0 && SocketsFilled.Value == (byte)((1 << sockets.Length) - 1);
+    public bool GateOpen => GroupOpen(0);
+    public bool VaultOpen => GroupOpen(1);
+    // Every socket in the group is filled (false if the group has no sockets).
+    public bool GroupOpen(int group)
+    {
+        bool any = false;
+        for (int i = 0; i < sockets.Length; i++)
+        {
+            if (sockets[i] == null || sockets[i].group != group) continue;
+            any = true;
+            if (!IsSocketFilled(i)) return false;
+        }
+        return any;
+    }
+    public int FilledInGroup(int group, out int total)
+    {
+        int filled = 0; total = 0;
+        for (int i = 0; i < sockets.Length; i++)
+            if (sockets[i] != null && sockets[i].group == group) { total++; if (IsSocketFilled(i)) filled++; }
+        return filled;
+    }
     public int Players => IsSpawned ? Mathf.Max(1, (int)PlayerCount.Value) : 1;
     // A count a puzzle asks for. A team that is too small can't meet it (unless smallTeamHelp is on, for testing).
     public int Required(int designed) => smallTeamHelp ? Mathf.Clamp(designed, 1, Players) : Mathf.Max(1, designed);
@@ -67,12 +99,15 @@ public sealed class Level1Course : NetworkBehaviour
     // A body's feet are about 1.08 m under its centre (the controller's skin keeps it 8 cm off the surface),
     // so a body standing on the lava has its feet this close to it.
     private const float LavaTouch = 0.3f;
-    private float gateProgress;
-    private Vector3 gateClosed;
+    private float gateProgress, vaultProgress;
+    private Vector3 gateClosed, vaultClosed;
+    private float nextFragmentCheck;
     private bool restarting;
     private float graceUntil;
     // Server: the pickups the level started with, so a reset can put back the ones that were taken.
     private readonly List<CubePickup> startingPickups = new List<CubePickup>();
+    // Server: where this run's weight stones began, for the same reason.
+    private readonly List<Pose> stoneStarts = new List<Pose>();
 
     private void Awake()
     {
@@ -85,6 +120,10 @@ public sealed class Level1Course : NetworkBehaviour
         for (int i = 0; i < sockets.Length; i++) if (sockets[i] != null) sockets[i].index = i;
         for (int i = 0; i < checkpoints.Length; i++) if (checkpoints[i] != null) checkpoints[i].index = i;
         if (gate != null) gateClosed = gate.position;
+        if (vaultDoor != null) vaultClosed = vaultDoor.position;
+        if (keyFragmentPrefabs == null) keyFragmentPrefabs = new CubePickup[0];
+        if (keyFragmentHomes == null) keyFragmentHomes = new Transform[0];
+        if (stoneSpawnPoints == null) stoneSpawnPoints = new Transform[0];
     }
 
     public override void OnNetworkSpawn()
@@ -107,6 +146,8 @@ public sealed class Level1Course : NetworkBehaviour
             startingPickups.Clear();
             foreach (var pickup in FindObjectsByType<CubePickup>(FindObjectsInactive.Include))
                 if (pickup.gameObject.scene == gameObject.scene) startingPickups.Add(pickup);
+            ChooseWeightStones();
+            SpawnWeightStones();
         }
         if (IsClient)
         {
@@ -135,6 +176,7 @@ public sealed class Level1Course : NetworkBehaviour
 
     public bool IsDeviceActive(int index) => IsSpawned && index >= 0 && index < 32 && (ActiveDevices.Value & (1u << index)) != 0;
     public bool IsSocketFilled(int index) => IsSpawned && (SocketsFilled.Value & (1 << index)) != 0;
+    public bool HasStone(int deviceIndex) => IsSpawned && deviceIndex >= 0 && deviceIndex < 32 && (StonesOnPlates.Value & (1u << deviceIndex)) != 0;
 
     public int StateOf(int deviceIndex) =>
         IsSpawned && deviceIndex >= 0 && deviceIndex < 16 ? (int)((DeviceStates.Value >> (deviceIndex * 4)) & 0xFul) : 0;
@@ -176,6 +218,7 @@ public sealed class Level1Course : NetworkBehaviour
     {
         if (!IsSpawned) return;
         for (int i = 0; i < devices.Length; i++) if (devices[i] != null) devices[i].ShowActive(IsDeviceActive(i));
+        for (int i = 0; i < devices.Length; i++) if (devices[i] is CoopPlate plate) plate.ShowStone(HasStone(i));
         for (int i = 0; i < sockets.Length; i++) if (sockets[i] != null) sockets[i].ShowFilled(IsSocketFilled(i));
         for (int i = 0; i < checkpoints.Length; i++) if (checkpoints[i] != null) checkpoints[i].ShowReached(i <= TeamCheckpoint.Value);
         if (gate != null)
@@ -191,6 +234,21 @@ public sealed class Level1Course : NetworkBehaviour
                 gateProgress = 0;
                 gate.position = gateClosed;
                 gate.gameObject.SetActive(true);
+            }
+        }
+        if (vaultDoor != null)
+        {
+            float before = vaultProgress;
+            vaultProgress = Mathf.MoveTowards(vaultProgress, VaultOpen ? 1 : 0, Time.deltaTime / 2.2f);
+            if (before == 0 && vaultProgress > 0) { Sfx.Play(Sfx.Id.Clunk, vaultDoor.position, 1f); Sfx.Play(Sfx.Id.Chime, vaultDoor.position, 1f); }
+            vaultDoor.position = vaultClosed + vaultOpenOffset * Mathf.SmoothStep(0, 1, vaultProgress);
+            if (vaultProgress >= 1 && vaultDoor.gameObject.activeSelf) vaultDoor.gameObject.SetActive(false);
+            // The level was reset: the vault is shut again, at once.
+            else if (!VaultOpen && !vaultDoor.gameObject.activeSelf)
+            {
+                vaultProgress = 0;
+                vaultDoor.position = vaultClosed;
+                vaultDoor.gameObject.SetActive(true);
             }
         }
         if (IsServer) ServerUpdate();
@@ -229,6 +287,8 @@ public sealed class Level1Course : NetworkBehaviour
             if (devices[i].ServerActive) bits |= 1u << i;
         }
         if (ActiveDevices.Value != bits) ActiveDevices.Value = bits;
+
+        if (Time.time >= nextFragmentCheck) { nextFragmentCheck = Time.time + 0.5f; ReturnMissingFragments(); }
 
         if (finishArea != null && bodies.Count > 0 && (PossessionManager.Instance == null ||
             PossessionManager.Instance.Phase.Value == PossessionManager.PossessionPhase.None))
@@ -270,6 +330,82 @@ public sealed class Level1Course : NetworkBehaviour
         return true;
     }
 
+    // ---------------- weight stones ----------------
+    // Each spot next to a pressure plate has a chance of a stone. Which spots is decided once per run of the
+    // level, so a reset after a death puts the same stones back.
+    private void ChooseWeightStones()
+    {
+        stoneStarts.Clear();
+        if (weightStonePrefab == null) return;
+        foreach (var spot in stoneSpawnPoints)
+            if (spot != null && Random.value <= stoneSpawnChance)
+                stoneStarts.Add(new Pose(spot.position, Quaternion.Euler(0, Random.Range(0f, 360f), 0)));
+    }
+
+    private void SpawnWeightStones()
+    {
+        if (weightStonePrefab == null) return;
+        foreach (var start in stoneStarts)
+        {
+            var stone = Instantiate(weightStonePrefab, start.position, start.rotation);
+            stone.NetworkObject.Spawn(true);
+        }
+    }
+
+    public bool ServerPlaceStone(ulong clientId, int deviceIndex, HotbarInventory inventory)
+    {
+        if (!IsServer || State.Value != GameState.Playing || deviceIndex < 0 || deviceIndex >= devices.Length || deviceIndex >= 32) return false;
+        if (!(devices[deviceIndex] is CoopPlate plate) || HasStone(deviceIndex)) return false;
+        var body = BodyOf(clientId);
+        if (body == null || inventory == null || inventory.SelectedItem != HotbarItems.WeightStone || !plate.InStoneRange(body.position)) return false;
+        inventory.Slots[inventory.SelectedSlot.Value] = HotbarItems.Empty;
+        StonesOnPlates.Value |= 1u << deviceIndex;
+        return true;
+    }
+
+    public bool ServerTakeStone(ulong clientId, int deviceIndex, HotbarInventory inventory)
+    {
+        if (!IsServer || State.Value != GameState.Playing || !HasStone(deviceIndex)) return false;
+        if (!(devices[deviceIndex] is CoopPlate plate)) return false;
+        var body = BodyOf(clientId);
+        if (body == null || inventory == null || !plate.InStoneRange(body.position)) return false;
+        if (!inventory.TryAddOnServer(HotbarItems.WeightStone)) return false;
+        StonesOnPlates.Value &= ~(1u << deviceIndex);
+        return true;
+    }
+
+    // ---------------- key fragments ----------------
+    // A fragment that is in nobody's hotbar, not lying anywhere and not in the vault goes back home.
+    // (This covers a carrier disconnecting. A death resets the whole level, fragments included.)
+    private void ReturnMissingFragments()
+    {
+        for (int k = 0; k < keyFragmentPrefabs.Length && k < keyFragmentHomes.Length; k++)
+        {
+            var prefab = keyFragmentPrefabs[k];
+            if (prefab == null || keyFragmentHomes[k] == null) continue;
+            byte item = prefab.itemId;
+            if (FragmentAccountedFor(item)) continue;
+            var fragment = Instantiate(prefab, keyFragmentHomes[k].position, Quaternion.identity);
+            fragment.NetworkObject.Spawn(true);
+            ToastRpc(HotbarItems.Name(item) + " returned to where it was found", 1);
+        }
+    }
+
+    private bool FragmentAccountedFor(byte item)
+    {
+        for (int i = 0; i < sockets.Length; i++)
+            if (sockets[i] != null && sockets[i].requiredItem == item && IsSocketFilled(i)) return true;
+        foreach (var client in NetworkManager.ConnectedClientsList)
+        {
+            var inventory = client.PlayerObject != null ? client.PlayerObject.GetComponent<HotbarInventory>() : null;
+            if (inventory == null || inventory.Slots == null) continue;
+            foreach (byte slot in inventory.Slots) if (slot == item) return true;
+        }
+        foreach (var pickup in FindObjectsByType<CubePickup>())
+            if (pickup.IsSpawned && pickup.itemId == item) return true;
+        return false;
+    }
+
     // ---------------- deaths and respawns ----------------
     public void ServerKill(ulong clientId, PlayerDeaths.Cause cause)
     {
@@ -296,7 +432,8 @@ public sealed class Level1Course : NetworkBehaviour
     }
 
     // Someone died: the level starts over. Everybody goes back to the start with empty hands, every lock,
-    // socket and gate is as it was, every pickup is back where it began, and the clock restarts.
+    // socket, gate and vault is as it was, every pickup (cubes, feathers, key fragments, weight stones) is back
+    // where it began, and the clock restarts.
     // Only the count of deaths carries on.
     public void ServerResetLevel()
     {
@@ -305,6 +442,7 @@ public sealed class Level1Course : NetworkBehaviour
         ActiveDevices.Value = 0;
         DeviceStates.Value = 0;
         SocketsFilled.Value = 0;
+        StonesOnPlates.Value = 0;
         TeamCheckpoint.Value = 0;
         ServerEmptyHotbars();
         // Cubes that were dropped go; the ones the level started with come back.
@@ -312,6 +450,7 @@ public sealed class Level1Course : NetworkBehaviour
             if (pickup.IsSpawned && !startingPickups.Contains(pickup)) pickup.NetworkObject.Despawn(true);
         foreach (var pickup in startingPickups)
             if (pickup != null && !pickup.IsSpawned) pickup.NetworkObject.Spawn();
+        SpawnWeightStones();
         StartTime.Value = NetworkManager.ServerTime.Time;
         RespawnEveryone();
     }

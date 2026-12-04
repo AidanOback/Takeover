@@ -202,7 +202,7 @@ public sealed class GhostPuzzleManager : NetworkBehaviour
     {
         SolvedRpc(client);
         Clear();
-        // Tells the team, raises the AI's difficulty for surviving, and ends the possession.
+        // Tells the team, raises the AI's difficulty for surviving, and hands the body back once it is on solid floor.
         if (PossessionManager.Instance != null) PossessionManager.Instance.GhostTaskCompleted();
     }
 
