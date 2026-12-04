@@ -2,7 +2,7 @@ using Unity.Netcode;
 using UnityEngine;
 
 // A platform that slides back and forth on a fixed schedule. Its position comes from the shared network clock,
-// so every player sees it in the same place. Players standing on it are carried (see PlayerGameplay).
+// so every player sees it in the same place. Players standing on it are carried (see PlayerMovement).
 [DefaultExecutionOrder(-100)]
 public sealed class MovingPlatform : MonoBehaviour
 {
@@ -13,7 +13,12 @@ public sealed class MovingPlatform : MonoBehaviour
     private Vector3 start;
     private bool hasStart;
 
-    private void Awake() { start = transform.position; hasStart = true; }
+    private void Awake()
+    {
+        start = transform.position; hasStart = true;
+        // A collider that moves needs a (kinematic) body, or the physics scene treats it as scenery that never moves.
+        if (GetComponent<Rigidbody>() == null) gameObject.AddComponent<Rigidbody>().isKinematic = true;
+    }
 
     // The two ends of its run.
     public Vector3 PathStart => hasStart ? start : transform.position;
@@ -42,5 +47,7 @@ public sealed class MovingPlatform : MonoBehaviour
         Vector3 target = PositionAt(Clock());
         FrameDelta = target - transform.position;
         transform.position = target;
+        // Players move later this frame: let their collision see where the platform is now, not where it was.
+        if (FrameDelta.sqrMagnitude > 0f) Physics.SyncTransforms();
     }
 }

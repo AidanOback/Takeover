@@ -1,10 +1,15 @@
 using UnityEngine;
 
-// A bridge or stepping-stone path that only exists while one of its driving devices is active.
-// Planks appear one after another from the near end; when every driver lets go they flash, then vanish.
+// A bridge or stepping-stone path that only exists while enough of its driving devices are active
+// (any one of them, unless `required` asks for more).
+// Planks appear one after another from the near end; when the drivers let go they flash, then vanish.
 public sealed class CoopBridge : MonoBehaviour
 {
     public CoopDevice[] drivers;
+    [Tooltip("How many drivers must be active at once. 1 = any one of them, -1 = all of them. Never more than the number of players.")]
+    public int required = 1;
+    [Tooltip("Players come back the same way (a dead end, like a vault): it is still needed while anyone is beyond it.")]
+    public bool returnTrip;
     public GameObject[] planks;
     public Material plankMaterial, warningMaterial;
     public float extendSeconds = 1.6f;
@@ -42,11 +47,34 @@ public sealed class CoopBridge : MonoBehaviour
     public bool Contains(Vector3 body) => IsUp && zone.Contains(body);
     public bool DrivenBy(CoopDevice device) { foreach (var d in drivers) if (d == device) return true; return false; }
 
+    // How many of its drivers have to be active for it to be up.
+    public int Needed
+    {
+        get
+        {
+            int total = 0;
+            foreach (var d in drivers) if (d != null) total++;
+            int wanted = required < 0 ? total : Mathf.Clamp(required, 1, Mathf.Max(1, total));
+            var course = Level1Course.Instance;
+            return course != null ? Mathf.Min(course.Required(wanted), Mathf.Max(1, total)) : wanted;
+        }
+    }
+
+    public int ActiveDrivers(CoopDevice except = null)
+    {
+        var course = Level1Course.Instance;
+        int count = 0;
+        if (course != null) foreach (var d in drivers) if (d != null && d != except && course.IsDeviceActive(d.index)) count++;
+        return count;
+    }
+
+    // Would it stay up (or come up) if `device` were off?
+    public bool UpWithout(CoopDevice device) => ActiveDrivers(device) >= Needed;
+
     private void Update()
     {
         var course = Level1Course.Instance;
-        bool up = false;
-        if (course != null) foreach (var d in drivers) if (d != null && course.IsDeviceActive(d.index)) { up = true; break; }
+        bool up = course != null && ActiveDrivers() >= Needed;
         if (up != wantUp)
         {
             wantUp = up;

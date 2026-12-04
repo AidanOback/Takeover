@@ -224,6 +224,7 @@ public sealed class PossessedBodyAI : NetworkBehaviour, IBodyInputSource
         }
 
         graph = PlatformGraph.Get(movement.JumpVelocity, movement.gravity, movement.sprintSpeed, GetComponent<CharacterController>().stepOffset);
+        TrackSafeSpot();
         if (Time.time >= nextStyleAt)
         {
             nextStyleAt = Time.time + 2f;
@@ -239,6 +240,30 @@ public sealed class PossessedBodyAI : NetworkBehaviour, IBodyInputSource
         UpdateDebugLine();
     }
 
+    // The last solid, permanent floor it stood on (not a bridge or a moving platform). If the body falls, the
+    // game puts it back here instead of killing it: the AI never dies by its own mistake.
+    public bool HasSafeSpot { get; private set; }
+    public Vector3 SafeSpot { get; private set; }
+
+    private void TrackSafeSpot()
+    {
+        if (graph == null || !movement.IsGrounded || movement.Platform != null) return;
+        Vector3 feet = Body;
+        if (!Physics.Raycast(feet + Vector3.up * 0.6f, Vector3.down, out var hit, 1.3f, ~0, QueryTriggerInteraction.Ignore)) return;
+        if (KillZone.IsKillCollider(hit.collider) || hit.collider.GetComponentInParent<PlayerMovement>() != null ||
+            hit.collider.GetComponentInParent<MovingPlatform>() != null || hit.collider.GetComponentInParent<CoopBridge>() != null) return;
+        var course = Level1Course.Instance;
+        if (course != null)
+            foreach (var bridge in course.bridges)
+                if (bridge != null && bridge.Contains(transform.position)) return;
+        int nearest = graph.Nearest(feet, 1.2f);
+        if (nearest < 0 || graph.nodes[nearest].platform != null) return;
+        // On a ledge, remember the middle of that floor square instead of the exact spot at the rim.
+        var node = graph.nodes[nearest];
+        SafeSpot = (node.edge ? node.position : feet) + Vector3.up * LevelRules.PivotHeight;
+        HasSafeSpot = true;
+    }
+
     private void ApplyMotor()
     {
         motor.Tick(Time.deltaTime, movement.IsGrounded, style);
@@ -248,6 +273,7 @@ public sealed class PossessedBodyAI : NetworkBehaviour, IBodyInputSource
     private void StartDriving()
     {
         IsDriving = true;
+        HasSafeSpot = false;
         possessedSince = Time.time;
         nextSabotageAt = Time.time + Patience;
         attempts = quietSlips = criticalMoves = 0;

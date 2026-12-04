@@ -12,8 +12,20 @@ EditorBuildSettings:
     path: Assets/Scenes/SampleScene.unity
     guid: 99c9720ab356a0642a771bea13969a05
   - enabled: 1
+    path: Assets/Scenes/Lobby.unity
+    guid: 1f745f9230e5f5948a79024d24713b6e
+  - enabled: 1
     path: Assets/Scenes/Level1.unity
     guid: 6e7be53969c6ba74ab061102947af8f2
+  - enabled: 1
+    path: Assets/Scenes/Level2.unity
+    guid: 34f5707478694c245bc29830072db6c0
+  - enabled: 1
+    path: Assets/Scenes/Level3.unity
+    guid: cd8123d0927309b4fac988726f8e5d3f
+  - enabled: 1
+    path: Assets/Scenes/Level4.unity
+    guid: 2e806c083e7b25641a2e7a53d0e1b161
   - enabled: 1
     path: Assets/Scenes/AITestCourse.unity
     guid: b3f190488f5898546b158250263ade44

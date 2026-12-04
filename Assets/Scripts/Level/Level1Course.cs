@@ -3,8 +3,10 @@ using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-// Level 1's game rules and shared state: co-op devices, the cube gate, team checkpoints, lives,
-// lava/fall deaths, the finish pad, and win / game over. Everything authoritative runs on the server.
+// A level's game rules and shared state: co-op devices, the cube gate, team checkpoints, lava/fall deaths,
+// the finish pad and winning. There are no lives: a death starts the level over for the whole team.
+// Everything authoritative runs on the server.
+// It started as Level 1's and kept the name; every level scene has one (the level builders wire it up).
 public sealed class Level1Course : NetworkBehaviour
 {
     public enum GameState : byte { Playing, Won, Lost }
@@ -22,20 +24,41 @@ public sealed class Level1Course : NetworkBehaviour
     [Header("Rules")]
     public float lavaSurfaceY = -3f;
     public float voidY = -40f;
-    public int startingLives = 8;
     public string levelName = "LEVEL 1  •  THE CALDERA";
+
+    [Header("Team size")]
+    [Tooltip("How many players the puzzles need.")]
+    public int designedPlayers = 2;
+    [Tooltip("For testing a level alone. On: a puzzle never asks for more people than are in the game, and devices stay on for a while after being let go.")]
+    public bool smallTeamHelp;
+    [Tooltip("With smallTeamHelp: seconds a device stays on per missing player after it is let go.")]
+    public float lingerPerMissingPlayer = 6f;
+
+    [Header("Atmosphere")]
+    public Color fogColor = new Color(0.32f, 0.16f, 0.13f);
+    public float fogStart = 45f, fogEnd = 190f;
+    public Color titleColor = new Color(1f, 0.5f, 0.15f);
 
     public readonly NetworkVariable<uint> ActiveDevices = new NetworkVariable<uint>(0);
     public readonly NetworkVariable<byte> SocketsFilled = new NetworkVariable<byte>(0);
     public readonly NetworkVariable<int> TeamCheckpoint = new NetworkVariable<int>(0);
-    public readonly NetworkVariable<int> Lives = new NetworkVariable<int>(8);
     public readonly NetworkVariable<int> Deaths = new NetworkVariable<int>(0);
     public readonly NetworkVariable<double> StartTime = new NetworkVariable<double>(0);
     public readonly NetworkVariable<float> FinishSeconds = new NetworkVariable<float>(0);
     public readonly NetworkVariable<GameState> State = new NetworkVariable<GameState>(GameState.Playing);
+    public readonly NetworkVariable<byte> PlayerCount = new NetworkVariable<byte>(1);
+    // Random puzzles (sequence locks) are generated from this, so every machine shows the same one.
+    public readonly NetworkVariable<int> PuzzleSeed = new NetworkVariable<int>(0);
+    // Four bits of extra state for each of the first 16 devices (a sequence lock's progress).
+    public readonly NetworkVariable<ulong> DeviceStates = new NetworkVariable<ulong>(0);
 
     public bool Finished => IsSpawned && State.Value != GameState.Playing;
     public bool GateOpen => sockets != null && sockets.Length > 0 && SocketsFilled.Value == (byte)((1 << sockets.Length) - 1);
+    public int Players => IsSpawned ? Mathf.Max(1, (int)PlayerCount.Value) : 1;
+    // A count a puzzle asks for. A team that is too small can't meet it (unless smallTeamHelp is on, for testing).
+    public int Required(int designed) => smallTeamHelp ? Mathf.Clamp(designed, 1, Players) : Mathf.Max(1, designed);
+    // Testing only: extra time devices stay on after being let go, when the team is smaller than the level needs.
+    public float SmallTeamLinger => smallTeamHelp && IsSpawned ? Mathf.Max(0, designedPlayers - Players) * lingerPerMissingPlayer : 0f;
     public float ElapsedSeconds => !IsSpawned ? 0 : State.Value != GameState.Playing ? FinishSeconds.Value :
         (float)(NetworkManager.ServerTime.Time - StartTime.Value);
 
@@ -48,6 +71,8 @@ public sealed class Level1Course : NetworkBehaviour
     private Vector3 gateClosed;
     private bool restarting;
     private float graceUntil;
+    // Server: the pickups the level started with, so a reset can put back the ones that were taken.
+    private readonly List<CubePickup> startingPickups = new List<CubePickup>();
 
     private void Awake()
     {
@@ -69,31 +94,37 @@ public sealed class Level1Course : NetworkBehaviour
         TeamCheckpoint.OnValueChanged += OnCheckpointChanged;
         if (IsServer)
         {
-            Lives.Value = startingLives;
+            PlayerCount.Value = (byte)Mathf.Clamp(NetworkManager.ConnectedClientsIds.Count, 1, 255);
+            PuzzleSeed.Value = Random.Range(1, int.MaxValue);
             StartTime.Value = NetworkManager.ServerTime.Time;
             // Players arrive still standing where they were in the last scene (the tutorial is below the lava's
-            // height) and move to their spawn points a moment later. Nobody dies before that.
-            graceUntil = Time.time + 3f;
+            // height) and move to their spawn points a moment later. Nothing counts until every player has
+            // loaded the level, plus a moment for that move.
+            graceUntil = Time.time + 6f;
+            NetworkManager.SceneManager.OnLoadEventCompleted += OnEveryoneLoaded;
             // Start the level with empty hotbars so cubes from the tutorial or a previous run don't carry over.
-            foreach (var client in NetworkManager.ConnectedClientsList)
-            {
-                var inventory = client.PlayerObject != null ? client.PlayerObject.GetComponent<HotbarInventory>() : null;
-                if (inventory != null && inventory.Slots != null)
-                    for (int i = 0; i < inventory.Slots.Count; i++) inventory.Slots[i] = HotbarItems.Empty;
-            }
+            ServerEmptyHotbars();
+            startingPickups.Clear();
+            foreach (var pickup in FindObjectsByType<CubePickup>(FindObjectsInactive.Include))
+                if (pickup.gameObject.scene == gameObject.scene) startingPickups.Add(pickup);
         }
         if (IsClient)
         {
             new GameObject("Level HUD").AddComponent<LevelHUD>();
+            CoopWires.Build(this);
             if (State.Value != GameState.Playing) OnStateChanged(GameState.Playing, State.Value);
         }
         ApplyLevelAtmosphere();
     }
 
+    private void OnEveryoneLoaded(string sceneName, LoadSceneMode mode, List<ulong> completed, List<ulong> timedOut) =>
+        graceUntil = Time.time + 1.5f;
+
     public override void OnNetworkDespawn()
     {
         State.OnValueChanged -= OnStateChanged;
         TeamCheckpoint.OnValueChanged -= OnCheckpointChanged;
+        if (NetworkManager != null && NetworkManager.SceneManager != null) NetworkManager.SceneManager.OnLoadEventCompleted -= OnEveryoneLoaded;
     }
 
     public override void OnDestroy()
@@ -104,6 +135,32 @@ public sealed class Level1Course : NetworkBehaviour
 
     public bool IsDeviceActive(int index) => IsSpawned && index >= 0 && index < 32 && (ActiveDevices.Value & (1u << index)) != 0;
     public bool IsSocketFilled(int index) => IsSpawned && (SocketsFilled.Value & (1 << index)) != 0;
+
+    public int StateOf(int deviceIndex) =>
+        IsSpawned && deviceIndex >= 0 && deviceIndex < 16 ? (int)((DeviceStates.Value >> (deviceIndex * 4)) & 0xFul) : 0;
+
+    public void ServerSetState(int deviceIndex, int value)
+    {
+        if (!IsServer || deviceIndex < 0 || deviceIndex >= 16) return;
+        ulong cleared = DeviceStates.Value & ~(0xFul << (deviceIndex * 4));
+        ulong next = cleared | ((ulong)Mathf.Clamp(value, 0, 15) << (deviceIndex * 4));
+        if (next != DeviceStates.Value) DeviceStates.Value = next;
+    }
+
+    // Every player body on this machine (possessed ones included), refreshed once a frame.
+    private static readonly List<Transform> bodyTransforms = new List<Transform>();
+    private static int bodiesFrame = -1;
+    public static List<Transform> Bodies()
+    {
+        if (Time.frameCount != bodiesFrame)
+        {
+            bodiesFrame = Time.frameCount;
+            bodyTransforms.Clear();
+            foreach (var body in FindObjectsByType<PlayerMovement>())
+                if (body.IsSpawned) bodyTransforms.Add(body.transform);
+        }
+        return bodyTransforms;
+    }
 
     public static Transform BodyOf(ulong clientId)
     {
@@ -128,6 +185,13 @@ public sealed class Level1Course : NetworkBehaviour
             if (before == 0 && gateProgress > 0) { Sfx.Play(Sfx.Id.Clunk, gate.position, 1f); Sfx.Play(Sfx.Id.Rumble, gate.position, 0.6f); }
             gate.position = gateClosed + gateOpenOffset * Mathf.SmoothStep(0, 1, gateProgress);
             if (gateProgress >= 1 && gate.gameObject.activeSelf) gate.gameObject.SetActive(false);
+            // The level was reset: the gate is shut again, at once.
+            else if (!GateOpen && !gate.gameObject.activeSelf)
+            {
+                gateProgress = 0;
+                gate.position = gateClosed;
+                gate.gameObject.SetActive(true);
+            }
         }
         if (IsServer) ServerUpdate();
     }
@@ -140,12 +204,18 @@ public sealed class Level1Course : NetworkBehaviour
             if (client.PlayerObject != null) bodies.Add(new KeyValuePair<ulong, Vector3>(client.ClientId, client.PlayerObject.transform.position));
 
         if (State.Value != GameState.Playing) return;
+        byte count = (byte)Mathf.Clamp(bodies.Count, 1, 255);
+        if (PlayerCount.Value != count) PlayerCount.Value = count;
+
+        // For a moment after the level loads, bodies are still where they stood in the last scene.
+        // Nothing they touch from there counts: no deaths, checkpoints, plates or finish.
+        if (Time.time < graceUntil) return;
 
         foreach (var body in bodies)
         {
             Vector3 p = body.Value;
             if (deathCooldown.TryGetValue(body.Key, out float until) && Time.time < until) continue;
-            if (Time.time >= graceUntil && p.y - 1f < lavaSurfaceY + LavaTouch) { ServerKill(body.Key, p.y < voidY ? PlayerDeaths.Cause.Fall : PlayerDeaths.Cause.Lava); continue; }
+            if (p.y - 1f < lavaSurfaceY + LavaTouch) { ServerKill(body.Key, p.y < voidY ? PlayerDeaths.Cause.Fall : PlayerDeaths.Cause.Lava); continue; }
             if (GameplayInput.IsGhost(body.Key)) continue;
             for (int i = TeamCheckpoint.Value + 1; i < checkpoints.Length; i++)
                 if (checkpoints[i] != null && checkpoints[i].Contains(p)) { TeamCheckpoint.Value = i; break; }
@@ -156,7 +226,7 @@ public sealed class Level1Course : NetworkBehaviour
         {
             if (devices[i] == null) continue;
             devices[i].ServerTick(bodies);
-            if (devices[i].ServerHasHolders) bits |= 1u << i;
+            if (devices[i].ServerActive) bits |= 1u << i;
         }
         if (ActiveDevices.Value != bits) ActiveDevices.Value = bits;
 
@@ -169,17 +239,14 @@ public sealed class Level1Course : NetworkBehaviour
         }
     }
 
-    // Players standing on bridges that only `device` is keeping up.
+    // Players standing on bridges that would come down if `device` stopped right now.
     public void ServerDependentsOf(CoopDevice device, List<ulong> into)
     {
         if (!IsServer) return;
         foreach (var bridge in bridges)
         {
             if (bridge == null || !bridge.IsUp || !bridge.DrivenBy(device) || !IsDeviceActive(device.index)) continue;
-            bool otherDriver = false;
-            foreach (var driver in bridge.drivers)
-                if (driver != null && driver != device && IsDeviceActive(driver.index)) { otherDriver = true; break; }
-            if (otherDriver) continue;
+            if (bridge.UpWithout(device)) continue;
             foreach (var body in bodies)
                 if (bridge.Contains(body.Value) && !into.Contains(body.Key)) into.Add(body.Key);
         }
@@ -200,7 +267,6 @@ public sealed class Level1Course : NetworkBehaviour
         if (Vector3.Distance(body.position, socket.transform.position) > CubeSocket.UseRange + 1.5f) return false;
         inventory.Slots[inventory.SelectedSlot.Value] = HotbarItems.Empty;
         SocketsFilled.Value = (byte)(SocketsFilled.Value | (1 << socketIndex));
-        if (GateOpen) ToastRpc("The gate is opening!", 0);
         return true;
     }
 
@@ -210,19 +276,62 @@ public sealed class Level1Course : NetworkBehaviour
         if (!IsServer || State.Value != GameState.Playing) return;
         var body = BodyOf(clientId);
         if (body == null) return;
-        deathCooldown[clientId] = Time.time + 2f;
-        bool possessedBody = GameplayInput.IsGhost(clientId);
-        foreach (var device in devices) if (device != null) device.ServerForget(clientId);
-        if (!possessedBody)
+        // A possessed body never dies: the AI must not lose a round by its own mistake. It is put back on the
+        // last solid floor it stood on (or the checkpoint, if it has none yet).
+        if (GameplayInput.IsGhost(clientId))
         {
-            Deaths.Value++;
-            Lives.Value = Mathf.Max(0, Lives.Value - 1);
+            deathCooldown[clientId] = Time.time + 1.5f;
+            foreach (var device in devices) if (device != null) device.ServerForget(clientId);
+            var checkpoint = CurrentCheckpoint;
+            var gameplay = body.GetComponent<PlayerGameplay>();
+            if (gameplay != null && checkpoint != null && checkpoint.spawn != null)
+                gameplay.RescueOwnerRpc(checkpoint.SpawnFor(SlotOf(clientId)), checkpoint.spawn.rotation);
+            return;
         }
+        Deaths.Value++;
         DeathFxRpc(body.position, clientId, (byte)cause);
-        PlayerDeaths.RaiseDied(clientId, cause, possessedBody);
-        if (Lives.Value <= 0) { EndGame(GameState.Lost); return; }
-        if (PlayerDeaths.OverrideRespawn != null && PlayerDeaths.OverrideRespawn(clientId, cause)) return;
-        Respawn(clientId);
+        PlayerDeaths.RaiseDied(clientId, cause, false);
+        ServerResetLevel();
+        TeamDirector.OnCourseTeamReset(clientId);
+    }
+
+    // Someone died: the level starts over. Everybody goes back to the start with empty hands, every lock,
+    // socket and gate is as it was, every pickup is back where it began, and the clock restarts.
+    // Only the count of deaths carries on.
+    public void ServerResetLevel()
+    {
+        if (!IsServer) return;
+        foreach (var device in devices) if (device != null) device.ServerReset();
+        ActiveDevices.Value = 0;
+        DeviceStates.Value = 0;
+        SocketsFilled.Value = 0;
+        TeamCheckpoint.Value = 0;
+        ServerEmptyHotbars();
+        // Cubes that were dropped go; the ones the level started with come back.
+        foreach (var pickup in FindObjectsByType<CubePickup>())
+            if (pickup.IsSpawned && !startingPickups.Contains(pickup)) pickup.NetworkObject.Despawn(true);
+        foreach (var pickup in startingPickups)
+            if (pickup != null && !pickup.IsSpawned) pickup.NetworkObject.Spawn();
+        StartTime.Value = NetworkManager.ServerTime.Time;
+        RespawnEveryone();
+    }
+
+    private void ServerEmptyHotbars()
+    {
+        foreach (var client in NetworkManager.ConnectedClientsList)
+        {
+            var inventory = client.PlayerObject != null ? client.PlayerObject.GetComponent<HotbarInventory>() : null;
+            if (inventory == null || inventory.Slots == null) continue;
+            for (int i = 0; i < inventory.Slots.Count; i++)
+                if (inventory.Slots[i] != HotbarItems.Empty) inventory.Slots[i] = HotbarItems.Empty;
+        }
+    }
+
+    private int SlotOf(ulong clientId)
+    {
+        int slot = 0;
+        foreach (var id in NetworkManager.ConnectedClientsIds) { if (id == clientId) break; slot++; }
+        return slot;
     }
 
     public void Respawn(ulong clientId)
@@ -230,15 +339,14 @@ public sealed class Level1Course : NetworkBehaviour
         if (!IsServer) return;
         var checkpoint = CurrentCheckpoint;
         if (checkpoint == null || checkpoint.spawn == null) return;
-        int slot = 0;
-        foreach (var id in NetworkManager.ConnectedClientsIds) { if (id == clientId) break; slot++; }
+        int slot = SlotOf(clientId);
         deathCooldown[clientId] = Time.time + 1.5f;
         var body = BodyOf(clientId);
         var gameplay = body != null ? body.GetComponent<PlayerGameplay>() : null;
         if (gameplay != null) gameplay.TeleportOwnerRpc(checkpoint.SpawnFor(slot), checkpoint.spawn.rotation);
     }
 
-    // Everyone back to the team checkpoint (use this for "everyone resets when the AI kills a player").
+    // Everyone back to the team checkpoint (the level start, after a reset).
     public void RespawnEveryone()
     {
         if (!IsServer) return;
@@ -254,9 +362,8 @@ public sealed class Level1Course : NetworkBehaviour
         var hud = LevelHUD.Instance;
         if (hud == null) return;
         bool me = NetworkManager.LocalClientId == clientId;
-        string what = cause == (byte)PlayerDeaths.Cause.Fall ? "fell" : "fell into the lava";
-        if (me) { hud.Flash(new Color(1f, 0.25f, 0.05f, 0.75f)); hud.Toast("You " + what + "!", 1); }
-        else hud.Toast(NameOf(clientId) + " " + what + ".", 1);
+        hud.Flash(new Color(1f, 0.25f, 0.05f, me ? 0.75f : 0.4f));
+        hud.Toast(me ? "You fell" : NameOf(clientId) + " fell", 1);
     }
 
     [Rpc(SendTo.ClientsAndHost)]
@@ -277,7 +384,6 @@ public sealed class Level1Course : NetworkBehaviour
         if (current <= previous || current >= checkpoints.Length) return;
         var cp = checkpoints[current];
         if (cp != null) Sfx.Play(Sfx.Id.Chime, cp.transform.position, 1f);
-        if (LevelHUD.Instance != null) LevelHUD.Instance.Toast("Checkpoint " + current + " reached", 2);
     }
 
     // ---------------- win / game over ----------------
@@ -294,24 +400,28 @@ public sealed class Level1Course : NetworkBehaviour
     private void OnStateChanged(GameState previous, GameState current)
     {
         if (current == GameState.Playing) return;
-        EndScreen.Show(current == GameState.Won, ElapsedSeconds, Deaths.Value, Lives.Value);
+        EndScreen.Show(current == GameState.Won, ElapsedSeconds, Deaths.Value);
     }
 
     // Host only: replay the level from the start.
-    public void RestartLevel()
+    public void RestartLevel() => LoadScene(gameObject.scene.name);
+
+    // Host only: leave this level for another scene (the next level, or the lobby).
+    public void LoadScene(string sceneName)
     {
-        if (!IsServer || restarting) return;
+        if (!IsServer || restarting || string.IsNullOrEmpty(sceneName)) return;
         restarting = true;
-        var status = NetworkManager.SceneManager.LoadScene(gameObject.scene.name, LoadSceneMode.Single);
-        if (status != SceneEventProgressStatus.Started) { restarting = false; Debug.LogError("Could not restart level: " + status); }
+        if (PossessionManager.Instance != null) PossessionManager.Instance.EndPossession();
+        var status = NetworkManager.SceneManager.LoadScene(sceneName, LoadSceneMode.Single);
+        if (status != SceneEventProgressStatus.Started) { restarting = false; Debug.LogError("Could not load " + sceneName + ": " + status); }
     }
 
     private void ApplyLevelAtmosphere()
     {
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.Linear;
-        RenderSettings.fogColor = new Color(0.32f, 0.16f, 0.13f);
-        RenderSettings.fogStartDistance = 45f;
-        RenderSettings.fogEndDistance = 190f;
+        RenderSettings.fogColor = fogColor;
+        RenderSettings.fogStartDistance = fogStart;
+        RenderSettings.fogEndDistance = fogEnd;
     }
 }

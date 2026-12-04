@@ -25,6 +25,19 @@ public sealed class GameSessionRunner : MonoBehaviour
         if (transport != null) transport.SetConnectionData("127.0.0.1", port, "0.0.0.0");
         Hook(manager);
         if (!manager.StartHost()) { Fail("Could not host on port " + port + ". Is another copy of the game already hosting?"); yield break; }
+        // Everyone waits in the lobby; the host picks the level there. (The NetworkManager lives in the tutorial
+        // scene, which is why that one loads first.)
+        if (LevelCatalog.HasLobby)
+        {
+            yield return null;
+            yield return null;
+            if (manager != null && manager.IsListening &&
+                manager.SceneManager.LoadScene(LevelCatalog.LobbyScene, LoadSceneMode.Single) == SceneEventProgressStatus.Started)
+            {
+                float giveUp = Time.unscaledTime + 10f;
+                while (SceneManager.GetActiveScene().name != LevelCatalog.LobbyScene && Time.unscaledTime < giveUp) yield return null;
+            }
+        }
         Busy = false;
     }
 
@@ -127,6 +140,11 @@ public sealed class GameSessionRunner : MonoBehaviour
         }
         if (connecting || (Busy && !leaving))
         {
+            // Cover the scene the game boots through on its way to the lobby.
+            var old = GUI.color;
+            GUI.color = new Color(0.02f, 0.02f, 0.03f, 1f);
+            GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
+            GUI.color = old;
             var rect = new Rect(Screen.width / 2f - 220, Screen.height / 2f - 40, 440, 80);
             GUI.Box(rect, "", boxStyle); GUI.Box(rect, "", boxStyle);
             GUI.Label(rect, connecting ? "Connecting to " + connectingTo + "…" : "Starting…", labelStyle);
@@ -134,7 +152,7 @@ public sealed class GameSessionRunner : MonoBehaviour
         }
         var manager = NetworkManager.Singleton;
         // While hosting in the lobby, show the address friends should type in.
-        if (manager != null && manager.IsHost && TutorialCourse.Instance != null && !GameplayInput.OverlayOpen)
+        if (manager != null && manager.IsHost && (TutorialCourse.Instance != null || LobbyRoom.Instance != null) && !GameplayInput.OverlayOpen)
         {
             var transport = manager.GetComponent<UnityTransport>();
             string port = transport != null ? transport.ConnectionData.Port.ToString() : GameSession.DefaultPort.ToString();

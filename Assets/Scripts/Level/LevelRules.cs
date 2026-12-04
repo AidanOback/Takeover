@@ -41,6 +41,8 @@ public sealed class LevelRules : MonoBehaviour
 
     // True once the level is over (won or lost): no more possessions, and the AI has nothing to do.
     public static bool LevelFinished => Level1Course.Instance != null && Level1Course.Instance.Finished;
+    public static bool LevelWon => Level1Course.Instance != null && Level1Course.Instance.IsSpawned &&
+        Level1Course.Instance.State.Value == Level1Course.GameState.Won;
 
     public static bool TryGetProgressTarget(out Vector3 target) => TryGetProgressTarget(TeamCheckpoint, out target);
 

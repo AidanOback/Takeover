@@ -25,6 +25,9 @@ public class PlayerPossession : NetworkBehaviour
 
     private void Update()
     {
+        // The possession manager is spawned by the host when the game starts, which can be after this player.
+        if (IsSpawned && manager != PossessionManager.Instance) Bind();
+        if (manager == null) return;
         if (TutorialCourse.Instance == null && GhostPuzzleManager.Instance == null && IsOwner && isGhost && !GameplayInput.Blocked &&
             UnityEngine.InputSystem.Keyboard.current != null &&
             UnityEngine.InputSystem.Keyboard.current.fKey.wasPressedThisFrame)
@@ -33,34 +36,38 @@ public class PlayerPossession : NetworkBehaviour
 
     public override void OnNetworkSpawn()
     {
-        manager = PossessionManager.Instance;
-
         if (ghostRig != null)
             originalGhostParent = ghostRig.parent;
 
         if (ghostMovement != null)
             ghostMovement.SetGhostEnabled(false);
 
-        if (manager == null)
-        {
-            Debug.LogError("PlayerPossession could not find PossessionManager.");
-            return;
-        }
+        manager = null;
+        Bind();
+    }
 
+    // Listen to the current possession manager (and stop listening to an old one).
+    private void Bind()
+    {
+        Unbind();
+        manager = PossessionManager.Instance;
+        if (manager == null) return;
         manager.Phase.OnValueChanged += OnPossessionPhaseChanged;
         manager.PossessedClientId.OnValueChanged += OnPossessedPlayerChanged;
-
         CheckPossessionState();
     }
 
-    public override void OnNetworkDespawn()
+    private void Unbind()
     {
         if (manager != null)
         {
             manager.Phase.OnValueChanged -= OnPossessionPhaseChanged;
             manager.PossessedClientId.OnValueChanged -= OnPossessedPlayerChanged;
         }
+        manager = null;
     }
+
+    public override void OnNetworkDespawn() => Unbind();
 
     private void OnPossessionPhaseChanged(
         PossessionManager.PossessionPhase previous,
@@ -79,7 +86,7 @@ public class PlayerPossession : NetworkBehaviour
     private void CheckPossessionState()
     {
         // Only control ghost mode for THIS computer's player.
-        if (!IsOwner)
+        if (!IsOwner || manager == null)
             return;
 
         bool shouldBeGhost =

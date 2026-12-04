@@ -68,6 +68,17 @@ public sealed class PlayerVitals : NetworkBehaviour
             }
     }
 
+    // The AI was driving this body and it fell: back to the last solid floor it stood on.
+    [Rpc(SendTo.Owner)]
+    public void RescueRpc(int checkpoint)
+    {
+        var ai = GetComponent<PossessedBodyAI>();
+        if (ai == null || !ai.HasSafeSpot) { RespawnRpc(checkpoint); return; }
+        movement.TeleportPlayer(ai.SafeSpot, transform.rotation);
+        deadUntil = Time.time + 0.3f;
+        ai.OnRespawned();
+    }
+
     [Rpc(SendTo.Owner)]
     public void RespawnRpc(int checkpoint)
     {

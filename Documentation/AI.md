@@ -98,7 +98,7 @@ While possessed, press **F3**. It shows:
 | --- | --- |
 | Push (left click) | Pushes the player in front of you (2.4 m, 45° cone, 0.7 s cooldown). The server checks range; the victim's machine applies the knockback. |
 | Death | Level 1: Derek's `Level1Course` detects lava and falls on the server and takes a life. Other levels: touching any collider with `KillZone`, or falling below `LevelRules.killHeight`. |
-| Team reset | Anyone dies while someone is possessed → "The AI wins this round". Everyone goes back to the team checkpoint and the possession ends. In Level 1 this plugs into `PlayerDeaths.OverrideRespawn`. |
+| Team reset | Anyone dies → the level starts over for the whole team: everyone back at the start, hotbars emptied, pickups, sockets, locks and the gate as they began (there are no lives and no game over). The possession ends and the next one waits at least 20 s. A possessed body never dies: if it falls it is put back on the last solid floor the AI stood on (`PossessedBodyAI.SafeSpot`). `Level1Course.ServerKill` does this in levels; `TeamDirector.OnPlayerDied` does it in levels without a course. Falling off the lobby only respawns that player. |
 | Solo death | Nobody possessed, or the possessed body itself fell → only that body respawns |
 | Checkpoints | Level 1: Derek's `Checkpoint` areas on `Level1Course`. Other levels: `LevelCheckpoint` trigger volumes with `LevelRules`. The team checkpoint only moves forward, and a possessed body can't move it. |
 | Random possession | Levels only, not the tutorial. First one 30 s after the level loads (`LevelRules.firstPossessionDelay` where there is a `LevelRules`), then every 40–80 s, never the same player twice in a row when there's a choice. It ends when the ghost solves their puzzle, after 75 s, or when the team resets. It stops once Level 1 is won or lost. |
@@ -119,7 +119,7 @@ Level 1 needs no extra setup for the AI. These are the joins between Derek's lev
 
 | Derek's side | What the AI side does with it |
 | --- | --- |
-| `Level1Course` deaths, lives, checkpoints | `PlayerVitals` stands down in Level 1. `TeamDirector` sets `PlayerDeaths.OverrideRespawn` for the team reset. `LevelRules.KillHeight`, `TeamCheckpoint` and `TryGetProgressTarget` read from the course. |
+| `Level1Course` deaths, checkpoints | `PlayerVitals` stands down in a level with a course. The course resets the team itself and tells `TeamDirector.OnCourseTeamReset`. `LevelRules.KillHeight`, `TeamCheckpoint` and `TryGetProgressTarget` read from the course. |
 | `LavaSurface` | Counts as a `KillZone` for the AI: it won't path onto it, and it knows a push toward it is deadly. |
 | `CoopPlate`, `CoopCrank`, `CoopBridge` | `CoopDeviceHook` (above). The AI holds a crank through `PlayerGameplay.AISetCrankHold`. |
 | `MovingPlatform` | A travelling node in the AI's map. `PlayerGameplay` also carries a possessed body on a platform. |
@@ -129,6 +129,7 @@ Level 1 needs no extra setup for the AI. These are the joins between Derek's lev
 ## Making other levels work with this
 
 - A level built like Level 1 (a `Level1Course` with its devices, bridges and checkpoints) works as it is.
+  Levels 2–4 are built this way. `CoopDeviceHook` also understands plates that need several people, bridges that need several devices, and the charge lock (`CoopLatch`). See `LobbyAndLevels.md` for the layout rules that keep the AI able to cross a level.
 - Otherwise add a `LevelRules` object. Fill `respawnPoints` in course order (index 0 = start), with each marker on the floor. Set `killHeight` and optionally `finish`.
 - Add `LevelCheckpoint` trigger boxes with `index` matching the respawn point.
 - Put `KillZone` on lava and other hazards. Trigger or solid colliders both work.

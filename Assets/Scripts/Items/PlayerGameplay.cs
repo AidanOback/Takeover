@@ -3,7 +3,7 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 
 // Per-player gameplay for levels: right-click item use (Feather clutch, cubes into sockets), holding cranks,
-// riding moving platforms, server-driven respawn teleports, and the ghost-puzzle requests.
+// server-driven respawn teleports, and the ghost-puzzle requests.
 [RequireComponent(typeof(PlayerMovement))]
 public sealed class PlayerGameplay : NetworkBehaviour
 {
@@ -44,9 +44,6 @@ public sealed class PlayerGameplay : NetworkBehaviour
         if (slowFallUntil > 0 && controller != null && controller.isGrounded && Time.time - launchedAt > 0.25f) slowFallUntil = 0;
         if (movement != null) movement.GravityScale = Time.time < slowFallUntil ? FeatherGravityScale : 1f;
 
-        // A possessed body is carried by platforms too: the AI is driving it.
-        if (movement != null && movement.enabled && (Ghost || !GameplayInput.Blocked)) RidePlatforms();
-
         if (!Ghost && !GameplayInput.Blocked && movement != null && movement.enabled)
         {
             prompt = UpdateCrank();
@@ -56,17 +53,6 @@ public sealed class PlayerGameplay : NetworkBehaviour
         else if (!Ghost && heldCrank >= 0) ReleaseCrank();
 
         if (hud != null) hud.Prompt = prompt;
-    }
-
-    // ---------------- moving platforms ----------------
-    private void RidePlatforms()
-    {
-        if (controller == null || !controller.enabled) return;
-        if (!Physics.Raycast(transform.position, Vector3.down, out var hit, 1.35f, ~0, QueryTriggerInteraction.Ignore)) return;
-        var platform = hit.collider.GetComponentInParent<MovingPlatform>();
-        if (platform == null) return;
-        Vector3 delta = platform.FrameDelta;
-        if (delta.sqrMagnitude > 0 && delta.sqrMagnitude < 1f) controller.Move(delta);
     }
 
     // ---------------- cranks ----------------
@@ -93,10 +79,10 @@ public sealed class PlayerGameplay : NetworkBehaviour
                 nextHoldResend = Time.time + 0.5f;
                 SetCrankHoldServerRpc(heldCrank, true);
             }
-            return "Holding the crank… keep E pressed";
+            return "";
         }
         if (heldCrank >= 0) ReleaseCrank();
-        return "Hold E  •  crank the bridge up";
+        return "Hold E";
     }
 
     private void ReleaseCrank()
@@ -138,7 +124,7 @@ public sealed class PlayerGameplay : NetworkBehaviour
         {
             bool airborne = controller != null && !controller.isGrounded;
             if (click && Time.time >= nextFeather) UseFeather();
-            return airborne ? "Right-click  •  FEATHER CLUTCH!" : "Right-click  •  Feather (save it for a fall)";
+            return airborne ? "Right-click!" : "";
         }
 
         var socket = TargetSocket();
@@ -149,9 +135,9 @@ public sealed class PlayerGameplay : NetworkBehaviour
             if (item == socket.requiredItem)
             {
                 if (click) InsertCubeServerRpc(socket.index);
-                return "Right-click  •  place the " + HotbarItems.Name(item);
+                return "Right-click";
             }
-            return "This socket needs the " + HotbarItems.Name(socket.requiredItem);
+            return "";
         }
         return "";
     }
@@ -168,8 +154,7 @@ public sealed class PlayerGameplay : NetworkBehaviour
     private void InsertCubeServerRpc(int socket)
     {
         if (GameplayInput.IsGhost(OwnerClientId) || Level1Course.Instance == null) return;
-        if (Level1Course.Instance.ServerTryInsertCube(OwnerClientId, socket, inventory))
-            Level1Course.Instance.ToastRpc(Level1Course.NameOf(OwnerClientId) + " placed a cube", 3);
+        Level1Course.Instance.ServerTryInsertCube(OwnerClientId, socket, inventory);
     }
 
     private void UseFeather()
@@ -206,7 +191,19 @@ public sealed class PlayerGameplay : NetworkBehaviour
 
     // ---------------- respawn ----------------
     [Rpc(SendTo.Owner)]
-    public void TeleportOwnerRpc(Vector3 position, Quaternion rotation)
+    public void TeleportOwnerRpc(Vector3 position, Quaternion rotation) => TeleportHere(position, rotation);
+
+    // The AI was driving this body and it fell. A possessed body never dies: it goes back to the last solid
+    // floor the AI stood on, or to `fallback` (the checkpoint) if it has none.
+    [Rpc(SendTo.Owner)]
+    public void RescueOwnerRpc(Vector3 fallback, Quaternion fallbackRotation)
+    {
+        var ai = GetComponent<PossessedBodyAI>();
+        if (ai != null && ai.HasSafeSpot) TeleportHere(ai.SafeSpot, transform.rotation);
+        else TeleportHere(fallback, fallbackRotation);
+    }
+
+    private void TeleportHere(Vector3 position, Quaternion rotation)
     {
         slowFallUntil = 0;
         if (movement != null) { movement.GravityScale = 1f; movement.TeleportPlayer(position, rotation); }

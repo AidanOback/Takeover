@@ -93,6 +93,34 @@ public sealed class AITeammateProbe : MonoBehaviour
         });
     }
 
+    // What this machine (not the host) shows of the level, every couple of seconds: the log is how a test
+    // checks that a level reset looks right for the other players too.
+    private float nextReport;
+    private void Update()
+    {
+        if (Time.unscaledTime < nextReport) return;
+        nextReport = Time.unscaledTime + 2f;
+        var course = Level1Course.Instance;
+        var manager = NetworkManager.Singleton;
+        if (course == null || !course.IsSpawned || manager == null || manager.LocalClient == null || manager.LocalClient.PlayerObject == null) return;
+        int pickups = 0, shown = 0, filled = 0, up = 0;
+        foreach (var pickup in FindObjectsByType<CubePickup>(FindObjectsInactive.Include))
+        {
+            pickups++;
+            var rend = pickup.GetComponentInChildren<Renderer>(true);
+            if (pickup.IsSpawned && pickup.gameObject.activeInHierarchy && rend != null && rend.enabled) shown++;
+        }
+        foreach (var socket in course.sockets) if (socket != null && socket.indicator != null && !socket.indicator.enabled) filled++;
+        foreach (var bridge in course.bridges) if (bridge != null && bridge.IsUp) up++;
+        var body = manager.LocalClient.PlayerObject;
+        var inventory = body.GetComponent<HotbarInventory>();
+        string hotbar = "";
+        if (inventory != null && inventory.Slots != null) for (int i = 0; i < inventory.Slots.Count; i++) hotbar += inventory.Slots[i];
+        Debug.Log("PROBE level cp=" + course.TeamCheckpoint.Value + " deaths=" + course.Deaths.Value + " clock=" + course.ElapsedSeconds.ToString("0") +
+            " pickups=" + shown + "/" + pickups + " socketsShown=" + filled + " gate=" + (course.gate == null ? "none" : course.gate.gameObject.activeSelf ? "shut" : "open") +
+            " bridgesUp=" + up + " devices=" + Convert.ToString(course.ActiveDevices.Value, 2) + " hotbar=" + hotbar + " at=" + body.transform.position.ToString("0.0"));
+    }
+
     // Host side: move the teammate's body (it owns its transform, so it has to do it itself).
     public static void Place(ulong client, Vector3 feet)
     {

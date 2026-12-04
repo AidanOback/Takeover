@@ -42,14 +42,9 @@ public class PossessionFaceEffect : NetworkBehaviour
 
         manager = PossessionManager.Instance;
 
+        // The host spawns the possession manager when the game starts; Update picks it up if it isn't here yet.
         if (manager == null)
-        {
-            Debug.LogError(
-                "PossessionFaceEffect could not find PossessionManager."
-            );
-
             return;
-        }
 
         lastPhase = manager.Phase.Value;
 
@@ -59,6 +54,9 @@ public class PossessionFaceEffect : NetworkBehaviour
     private void Update()
     {
         if (manager == null)
+            manager = PossessionManager.Instance;
+
+        if (manager == null || !manager.IsSpawned)
             return;
 
         if (manager.Phase.Value != lastPhase)

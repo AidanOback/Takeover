@@ -31,7 +31,7 @@ For two computers: same Wi-Fi/LAN (or a VPN like ZeroTier/Hamachi), allow the ga
 | Checkpoint 3 → Sky stones | Six stepping stones that only exist while **Plate 2** (near side) or **Crank 2** (far side) is held. Two more Feathers. |
 | Summit | Everyone on the green pad (and nobody possessed) = win. |
 
-Rules: falling into lava costs the team a life (8 to start) and respawns you at the team's furthest checkpoint. 0 lives = game over. The possessed body dying does not cost a life. Inventories are cleared when Level 1 starts.
+Rules: there are no lives. If anyone falls, the level starts over for the whole team: everyone back at the start with empty hands, cubes back where they began, sockets empty, gate shut, clock restarted. A possessed body never dies; it is put back on solid floor. Inventories are cleared when Level 1 starts.
 
 ## Items
 

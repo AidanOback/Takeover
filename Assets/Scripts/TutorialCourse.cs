@@ -52,6 +52,13 @@ public sealed class TutorialCourse : NetworkBehaviour
         Instance = this;
         PathRevealed.OnValueChanged += OnPathChanged;
         ApplyPath();
+        // Playing the tutorial again (picked in the lobby): nobody keeps a checkpoint from last time.
+        if (IsServer)
+            foreach (var client in NetworkManager.ConnectedClientsList)
+            {
+                var player = client.PlayerObject != null ? client.PlayerObject.GetComponent<TutorialPlayer>() : null;
+                if (player != null) player.HasCheckpoint.Value = false;
+            }
     }
     public override void OnNetworkDespawn()
     {
@@ -213,20 +220,15 @@ public sealed class TutorialCourse : NetworkBehaviour
         if (possession.Phase.Value == PossessionManager.PossessionPhase.Countdown)
             text = "Someone is being possessed...";
         else if (GameplayInput.IsGhost(me))
-            text = "YOU ARE POSSESSED. The AI is controlling your body and will sabotage your team.\n" +
-                   "Fly to the green switch by the exit (follow the purple beam), look at it and press E to break free.\n" +
-                   "Space / Ctrl to fly up / down.";
+            text = "YOU ARE POSSESSED\nFly to the switch and press E.   Space / Ctrl: up / down";
         else if (TaskRunning)
         {
-            text = "Power the bridge: everyone must stand on a glowing plate.  Charge " + percent + "%\n" +
-                   (possession.Phase.Value == PossessionManager.PossessionPhase.Active
-                       ? "One of you is possessed. Watch who steps off."
-                       : "Wait for everyone to get on a plate.");
+            text = "Everyone on a plate   " + percent + "%";
         }
         else if (PathRevealed.Value && possession.Phase.Value == PossessionManager.PossessionPhase.Active)
-            text = "The bridge is open, but someone is still possessed. The exit opens once they break free.";
+            text = "Someone is still possessed";
         else if (PathRevealed.Value)
-            text = "The bridge is open. Cross it and step on the green pad.";
+            text = "";
         ObjectiveHUD.Set(text);
     }
 }

@@ -3,8 +3,9 @@ using Unity.Netcode;
 using UnityEngine;
 
 // Server-only rules for deaths, checkpoints and team resets.
-// Rule: if anyone dies while a player is possessed, the AI wins the round and the whole team
-// goes back to the last checkpoint. A death with nobody possessed only respawns that player.
+// Rule: when a player dies, the whole team goes back together (in a level with a Level1Course that is the
+// course's doing, and this is told about it). A possessed body never dies: it is put back on solid floor.
+// The lobby is the exception: falling off there only respawns that player.
 public static class TeamDirector
 {
     public struct Hit { public ulong attacker; public float time; }
@@ -16,31 +17,19 @@ public static class TeamDirector
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStatics() { lastHits.Clear(); lastDeath.Clear(); TeamResets = 0; }
 
-    // Level 1: Derek's Level1Course finds the deaths and asks here whether the whole team resets.
-    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
-    private static void HookCourseDeaths() => PlayerDeaths.OverrideRespawn = OnCourseDeath;
-
-    // Returns true when the team reset replaces the default "respawn only that player".
-    // Level1Course has already taken the life and shown the death.
-    private static bool OnCourseDeath(ulong client, PlayerDeaths.Cause cause)
+    // A level's course has sent the whole team back after `victim` died. Say who the AI got, and give the team
+    // a breather before the next possession.
+    public static void OnCourseTeamReset(ulong victim)
     {
         var possession = PossessionManager.Instance;
-        var course = Level1Course.Instance;
-        if (possession == null || course == null) return false;
+        if (possession == null) return;
         bool possessed = possession.Phase.Value == PossessionManager.PossessionPhase.Active;
         ulong ai = possession.PossessedClientId.Value;
-        bool pushedByAI = lastHits.TryGetValue(client, out var hit) && hit.attacker == ai && Time.time - hit.time < 4f;
-        lastHits.Remove(client);
-        // Nobody possessed, or the AI's own body fell: only that body respawns.
-        if (!possessed || client == ai) return false;
+        bool pushedByAI = possessed && lastHits.TryGetValue(victim, out var hit) && hit.attacker == ai && Time.time - hit.time < 4f;
+        lastHits.Remove(victim);
         TeamResets++;
-        string name = NameOf(client);
-        possession.AnnounceRpc(pushedByAI
-            ? name + " was pushed to their death. The AI wins this round."
-            : name + " died while someone was possessed. The AI wins this round.", 4.5f, 2);
-        course.RespawnEveryone();
-        possession.OnTeamReset();
-        return true;
+        if (pushedByAI) possession.AnnounceRpc(NameOf(victim) + " was pushed", 3f, 2);
+        possession.OnTeamReset(possessed);
     }
 
     public static void ResetForLevel()
@@ -62,25 +51,27 @@ public static class TeamDirector
 
         bool possessed = possession.Phase.Value == PossessionManager.PossessionPhase.Active;
         ulong ai = possession.PossessedClientId.Value;
-        string name = NameOf(client);
+        bool wasHit = lastHits.TryGetValue(client, out var hit);
+        bool pushedByAI = possessed && wasHit && hit.attacker == ai && Time.time - hit.time < 4f;
+        lastHits.Remove(client);
 
-        if (possessed && client != ai)
+        if (possessed && client == ai)
         {
-            bool pushedByAI = lastHits.TryGetValue(client, out var hit) && hit.attacker == ai && Time.time - hit.time < 4f;
-            TeamResets++;
-            possession.AnnounceRpc(pushedByAI
-                ? name + " was pushed to their death. The AI wins this round."
-                : name + " died while someone was possessed. The AI wins this round.", 4.5f, 2);
-            RespawnEveryone(possession.TeamCheckpoint.Value);
-            possession.OnTeamReset();
+            // The AI's own body fell: it never dies, it is put back on solid floor.
+            Rescue(client, possession.TeamCheckpoint.Value);
+        }
+        else if (PossessionManager.InLobby)
+        {
+            Respawn(client, possession.TeamCheckpoint.Value);
         }
         else
         {
-            // Nobody possessed, or the AI's own body fell: only that body respawns.
-            if (!possessed) possession.AnnounceRpc(name + " fell.", 2f, 0);
-            Respawn(client, possession.TeamCheckpoint.Value);
+            TeamResets++;
+            possession.AnnounceRpc(NameOf(client) + (pushedByAI ? " was pushed" : " fell"), 3f, 2);
+            possession.TeamCheckpoint.Value = 0;
+            RespawnEveryone(0);
+            possession.OnTeamReset(possessed);
         }
-        lastHits.Remove(client);
     }
 
     public static void OnCheckpointReached(ulong client, int index)
@@ -88,7 +79,6 @@ public static class TeamDirector
         var possession = PossessionManager.Instance;
         if (possession == null || index <= possession.TeamCheckpoint.Value || GameplayInput.IsGhost(client)) return;
         possession.TeamCheckpoint.Value = index;
-        possession.AnnounceRpc("Checkpoint " + index + " reached.", 2.5f, 0);
     }
 
     private static void RespawnEveryone(int checkpoint)
@@ -102,6 +92,13 @@ public static class TeamDirector
         if (!NetworkManager.Singleton.ConnectedClients.TryGetValue(clientId, out var client) || client.PlayerObject == null) return;
         var vitals = client.PlayerObject.GetComponent<PlayerVitals>();
         if (vitals != null) vitals.RespawnRpc(checkpoint);
+    }
+
+    private static void Rescue(ulong clientId, int checkpoint)
+    {
+        if (!NetworkManager.Singleton.ConnectedClients.TryGetValue(clientId, out var client) || client.PlayerObject == null) return;
+        var vitals = client.PlayerObject.GetComponent<PlayerVitals>();
+        if (vitals != null) vitals.RescueRpc(checkpoint);
     }
 
     public static string NameOf(ulong clientId)

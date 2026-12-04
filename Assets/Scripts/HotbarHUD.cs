@@ -82,7 +82,13 @@ public class HotbarHUD : MonoBehaviour
         micStatus = Label("Microphone status", settings.transform, "", new Vector2(0, -126), new Vector2(570, 48), 14);
         Button("Refresh microphones", settings.transform, "Refresh devices", new Vector2(-143, -194), new Vector2(264, 44), RefreshDevices);
         Button("Resume", settings.transform, "Resume", new Vector2(143, -194), new Vector2(264, 44), CloseMenus);
-        Button("Leave game", settings.transform, "Leave game (main menu)", new Vector2(0, 148), new Vector2(550, 36), () =>
+        Button("Back to lobby", settings.transform, "Back to lobby (host)", new Vector2(-141, 148), new Vector2(268, 36), () =>
+        {
+            CloseMenus();
+            if (LobbyRoom.Instance != null) return;
+            if (!LevelCatalog.ServerReturnToLobby()) GameMessageHUD.Show("Only the host can take everyone back to the lobby.", 2.5f);
+        });
+        Button("Leave game", settings.transform, "Leave game (main menu)", new Vector2(141, 148), new Vector2(268, 36), () =>
         {
             CloseMenus();
             GameSession.LeaveToTitle();
@@ -102,6 +108,7 @@ public class HotbarHUD : MonoBehaviour
         bool ghost = GameplayInput.IsGhost(Inventory.OwnerClientId);
         reticle.gameObject.SetActive(!GameplayInput.Blocked && (!ghost || TutorialCourse.Instance != null));
         if (ghost && InventoryOpen) CloseMenus();
+        bar.gameObject.SetActive(!FaceEditor.IsOpen);   // the face editor's buttons sit where the hotbar is
         if (!FaceEditor.IsOpen && key != null)
         {
             if (key.escapeKey.wasPressedThisFrame) SetMenus(false, !SettingsOpen);

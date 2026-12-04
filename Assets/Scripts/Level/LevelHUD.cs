@@ -1,13 +1,13 @@
 using UnityEngine;
 using UnityEngine.UI;
 
-// Level HUD: lives, checkpoint and timer (top left), short toasts, an interaction prompt under the crosshair,
+// Level HUD: checkpoint dots and timer (top right), short toasts, an interaction prompt under the crosshair,
 // a "who's on the finish pad" counter, and a full-screen flash for deaths and the clutch.
 public sealed class LevelHUD : MonoBehaviour
 {
     public static LevelHUD Instance { get; private set; }
     public string Prompt { get; set; } = "";
-    private Text status, toast, prompt, finishCount, levelTitle;
+    private Text status, toast, prompt, finishCount, levelTitle, smallTeam;
     private Image flash;
     private float toastUntil, flashAlpha;
     private Color flashColor;
@@ -23,6 +23,11 @@ public sealed class LevelHUD : MonoBehaviour
         panel.rectTransform.pivot = new Vector2(1, 1);
         panel.rectTransform.anchoredPosition = new Vector2(-10, -10);
         status = UiKit.Label("Status", panel.transform, "", Vector2.zero, new Vector2(320, 30), 16);
+        smallTeam = UiKit.Label("Small team note", root, "", Vector2.zero, new Vector2(520, 22), 13, TextAnchor.MiddleRight);
+        smallTeam.rectTransform.anchorMin = smallTeam.rectTransform.anchorMax = new Vector2(1, 1);
+        smallTeam.rectTransform.pivot = new Vector2(1, 1);
+        smallTeam.rectTransform.anchoredPosition = new Vector2(-14, -48);
+        smallTeam.color = new Color(1f, 0.85f, 0.35f, 0.9f);
         toast = UiKit.Label("Toast", root, "", new Vector2(0, 230), new Vector2(900, 50), 28);
         toast.gameObject.AddComponent<Shadow>().effectDistance = new Vector2(2, -2);
         prompt = UiKit.Label("Prompt", root, "", new Vector2(0, -62), new Vector2(600, 30), 17);
@@ -51,13 +56,16 @@ public sealed class LevelHUD : MonoBehaviour
         var course = Level1Course.Instance;
         if (course == null || !course.IsSpawned) { status.text = ""; return; }
         int seconds = Mathf.Max(0, Mathf.FloorToInt(course.ElapsedSeconds));
+        // Checkpoints as dots (filled = reached), then the clock.
         int last = course.checkpoints.Length - 1;
-        status.text = "LIVES " + course.Lives.Value + "    CHECKPOINT " + course.TeamCheckpoint.Value + "/" + last +
-            "    " + (seconds / 60).ToString("00") + ":" + (seconds % 60).ToString("00");
+        status.text = WorldLabel.Dots(Mathf.Clamp(course.TeamCheckpoint.Value, 0, last), last) + "   " + (seconds / 60).ToString("00") + ":" + (seconds % 60).ToString("00");
 
         float titleAlpha = Mathf.Clamp01(titleUntil - Time.time);
         levelTitle.text = course.levelName;
-        levelTitle.color = new Color(1f, 0.5f, 0.15f, titleAlpha);
+        var tint = course.titleColor;
+        levelTitle.color = new Color(tint.r, tint.g, tint.b, titleAlpha);
+
+        smallTeam.text = "";
 
         float toastAlpha = Mathf.Clamp01((toastUntil - Time.time) * 2f);
         var c = toast.color; c.a = toastAlpha; toast.color = c;
@@ -75,7 +83,7 @@ public sealed class LevelHUD : MonoBehaviour
                 if (course.finishArea.bounds.Contains(player.transform.position)) onPad++;
             }
         }
-        finishCount.text = onPad > 0 ? "On the finish pad: " + onPad + " / " + total + (onPad < total ? "  •  everyone must be on it" : "") : "";
+        finishCount.text = onPad > 0 ? onPad + " / " + total : "";
 
         flashAlpha = Mathf.MoveTowards(flashAlpha, 0, Time.deltaTime * 0.9f);
         flash.color = new Color(flashColor.r, flashColor.g, flashColor.b, flashAlpha);

@@ -70,10 +70,8 @@ public class PlayerLook : NetworkBehaviour
     {
         // The detached ghost camera can see the body again.
         SetFirstPersonBodyHidden(false);
-        if (lookAction != null)
-        {
-            lookAction.action.Disable();
-        }
+        // The look action is shared by every player object on this machine, so it is left on: switching it
+        // off here (a teammate's body being removed) would freeze the local player's camera too.
     }
 
     private void Start()
@@ -92,6 +90,7 @@ public class PlayerLook : NetworkBehaviour
         if (!canLook || GameplayInput.Blocked || GameplayInput.LookFrozen)
             return;
 
+        if (!lookAction.action.enabled) lookAction.action.Enable();
         Vector2 lookInput = lookAction.action.ReadValue<Vector2>();
 
         float mouseX = lookInput.x * mouseSensitivity;

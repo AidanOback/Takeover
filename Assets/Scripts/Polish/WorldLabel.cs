@@ -23,6 +23,14 @@ public sealed class WorldLabel : MonoBehaviour
         meshRenderer.sharedMaterial = mesh.font.material;
     }
 
+    // A row of dots: `filled` solid ones, then hollow ones up to `total`. Counts without words.
+    public static string Dots(int filled, int total)
+    {
+        var text = new System.Text.StringBuilder(total * 2);
+        for (int i = 0; i < total; i++) text.Append(i < filled ? (char)0x25CF : (char)0x25CB).Append(' ');
+        return text.ToString().TrimEnd();
+    }
+
     public void SetText(string value, Color tint)
     {
         text = value; color = tint;

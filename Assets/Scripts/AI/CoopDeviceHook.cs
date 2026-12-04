@@ -1,37 +1,55 @@
 using System.Collections.Generic;
+using Takeover.AI;
 using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-// Makes Derek's co-op devices (CoopPlate, CoopCrank) into something the possessed-body AI can
-// operate and betray. One is added to every CoopDevice when a level loads; nothing in the scene
-// needs setting up.
+// Makes the co-op devices (CoopPlate, CoopCrank) into something the possessed-body AI can operate
+// and betray. One is added to every CoopDevice when a level loads; nothing in the scene needs setting up.
 //
-// Every bridge has a device at each end. The AI plays along like a teammate:
-//   - Nobody is keeping the bridge up and people still have to cross: it takes the device on its side.
-//   - People are still behind and the far device is free: it goes and holds that one for them.
-// While it is the only thing keeping the bridge up and a teammate is out in the middle, that is its
-// critical moment: it lets go of the crank or walks off the plate.
+// A device can keep bridges up (any number of them), or be one of a lock's sources (CoopLatch):
+//   - Bridges. The AI plays along like a teammate: it takes a device while someone still needs what it
+//     holds up and it isn't up without that device. Bridges that need several devices at once count each
+//     of them. While letting go would drop a teammate, that is its critical moment: it lets go of the
+//     crank or walks off the plate.
+//   - Locks. It holds a free plate while the lock charges, sneaks steps off when nobody is looking, and
+//     steps off openly just before the lock would open.
 //
-// It runs on the possessed player's machine, so it only uses what every machine knows: where
-// the bodies are, and which devices are active (Level1Course.ActiveDevices).
+// It runs on the possessed player's machine, so it only uses what every machine knows: where the bodies
+// are, and which devices are active (Level1Course.ActiveDevices).
 public sealed class CoopDeviceHook : SabotageHook
 {
     private const float PlateInset = 0.1f;      // the AI stands a little inside the plate's real edge
     private const float CrankReach = 1.9f;      // closer than the 2.6 m the server allows, like a person
     private const float EscapeMargin = 3f;      // someone this close to an end can still run off in time
+    private const float LaneHalfWidth = 8f;     // a body further than this to the side of a bridge isn't using it
+    private const float LevelBand = 6f;         // ...and neither is one this far above or below it
+
+    // One bridge this device helps keep up.
+    private sealed class Span
+    {
+        public CoopBridge bridge;
+        public Vector3 start, axis;
+        public float length;
+        public bool nearEnd;        // the device is at the end players reach first
+        public bool local;          // the device sits at the bridge (not off in another lane)
+        public bool farDriver;      // another device at the far end can take over
+    }
 
     private CoopDevice device;
     private CoopPlate plate;
     private CoopCrank crank;
-    private CoopBridge bridge;
-    private Vector3 bridgeStart, bridgeAxis;
-    private float bridgeLength;
-    private bool nearEnd;                       // this device is at the end of the bridge players reach first
+    private readonly List<Span> spans = new List<Span>();
+    private CoopLatch latch;
+    private bool searched;
     private Vector3 standSpot;
     private bool hasStandSpot;
     private float lastOperate = -10f, nextSend, releasedAt = -10f;
     private bool aiHolding;
+    private float reachableAt = -10f;
+    private bool reachable;
+    private Vector3 reachableFrom;
+    private static readonly List<PathStep> route = new List<PathStep>();
     private static readonly List<PlayerMovement> bodies = new List<PlayerMovement>();
     private static float bodiesAt = -1f;
 
@@ -48,7 +66,8 @@ public sealed class CoopDeviceHook : SabotageHook
     private static void AddToScene(Scene scene, LoadSceneMode mode)
     {
         foreach (var found in FindObjectsByType<CoopDevice>(FindObjectsInactive.Include))
-            if (found.GetComponent<CoopDeviceHook>() == null) found.gameObject.AddComponent<CoopDeviceHook>();
+            if ((found is CoopPlate || found is CoopCrank) && found.GetComponent<CoopDeviceHook>() == null)
+                found.gameObject.AddComponent<CoopDeviceHook>();
     }
 
     private void Awake()
@@ -64,24 +83,47 @@ public sealed class CoopDeviceHook : SabotageHook
     {
         var course = Course;
         if (device == null || course == null || !course.IsSpawned || course.Finished) return false;
-        if (bridge != null) return true;
+        if (!searched) Find(course);
+        return spans.Count > 0 || latch != null;
+    }
+
+    private void Find(Level1Course course)
+    {
+        searched = true;
         foreach (var candidate in course.bridges)
         {
             if (candidate == null || !candidate.DrivenBy(device) || candidate.planks == null || candidate.planks.Length == 0) continue;
-            bridge = candidate;
-            bridgeStart = candidate.planks[0].transform.position;
-            Vector3 span = candidate.planks[candidate.planks.Length - 1].transform.position - bridgeStart;
-            span.y = 0f;
-            bridgeLength = span.magnitude;
-            bridgeAxis = bridgeLength > 0.01f ? span / bridgeLength : Vector3.forward;
-            nearEnd = Along(transform.position) < bridgeLength * 0.5f;
-            break;
+            var span = new Span { bridge = candidate, start = candidate.planks[0].transform.position };
+            Vector3 run = candidate.planks[candidate.planks.Length - 1].transform.position - span.start;
+            run.y = 0f;
+            span.length = run.magnitude;
+            span.axis = span.length > 0.01f ? run / span.length : Vector3.forward;
+            float along = Along(span, transform.position);
+            span.nearEnd = along < span.length * 0.5f;
+            span.local = Lateral(span, transform.position) < LaneHalfWidth && Mathf.Abs(transform.position.y - span.start.y) < LevelBand &&
+                         along > -14f && along < span.length + 14f;
+            foreach (var other in candidate.drivers)
+            {
+                if (other == null || other == device) continue;
+                float otherAlong = Along(span, other.transform.position);
+                if (span.nearEnd ? otherAlong > span.length * 0.5f : otherAlong < span.length * 0.5f) span.farDriver = true;
+            }
+            spans.Add(span);
         }
-        return bridge != null;
+        foreach (var other in course.devices)
+            if (other is CoopLatch candidate && candidate.HasSource(device)) { latch = candidate; break; }
     }
 
-    // Distance along the bridge from its first plank (negative = not on it yet, beyond the length = across).
-    private float Along(Vector3 point) => Vector3.Dot(point - bridgeStart, bridgeAxis);
+    // Distance along a bridge from its first plank (negative = not on it yet, beyond the length = across).
+    private static float Along(Span span, Vector3 point) => Vector3.Dot(point - span.start, span.axis);
+
+    // Distance to the side of a bridge's line.
+    private static float Lateral(Span span, Vector3 point)
+    {
+        Vector3 offset = point - span.start;
+        offset.y = 0f;
+        return (offset - span.axis * Vector3.Dot(offset, span.axis)).magnitude;
+    }
 
     private static List<PlayerMovement> Bodies()
     {
@@ -99,31 +141,51 @@ public sealed class CoopDeviceHook : SabotageHook
 
     private bool Active => Course.IsDeviceActive(device.index);
 
-    private bool OtherDriverActive()
-    {
-        foreach (var driver in bridge.drivers)
-            if (driver != null && driver != device && Course.IsDeviceActive(driver.index)) return true;
-        return false;
-    }
-
-    // Someone other than this machine's body is operating the device.
+    // Enough other bodies are operating the device that it stays on without this machine's body.
     private bool HeldByOther(ulong me)
     {
         if (plate != null)
         {
+            int others = 0;
             foreach (var body in Bodies())
-                if (body.OwnerClientId != me && plate.BodyOnPlate(body.transform.position)) return true;
-            return false;
+                if (body.OwnerClientId != me && plate.BodyOnPlate(body.transform.position)) others++;
+            return others >= plate.Needed;
         }
         // Its own release takes a moment to reach the server and come back.
         return Active && !aiHolding && Time.time - releasedAt > 1f;
     }
 
-    // A teammate who hasn't made it across this bridge yet.
-    private bool SomeoneStillBehind(ulong me)
+    // A teammate who still needs this bridge: in its lane and not across yet (or beyond a dead end, with the
+    // way back still to come).
+    private static bool SomeoneNeeds(Span span, ulong me)
     {
+        float furthest = span.length + (span.bridge.returnTrip ? 40f : 1f);
         foreach (var body in Bodies())
-            if (body.OwnerClientId != me && Along(body.transform.position) < bridgeLength + 1f) return true;
+        {
+            if (body.OwnerClientId == me) continue;
+            Vector3 p = body.transform.position;
+            if (Lateral(span, p) > LaneHalfWidth + 2f || Mathf.Abs(p.y - 1f - span.start.y) > LevelBand) continue;
+            float along = Along(span, p);
+            if (along > -80f && along < furthest) return true;
+        }
+        return false;
+    }
+
+    private bool SpanNeedsThis(Span span, ulong me)
+    {
+        if (span.bridge.UpWithout(device)) return false;
+        // The device at the near end of its own bridge matters until the far end takes over: letting go before
+        // then drops the bridge, and whoever is on this side (the AI's own body included) can't cross.
+        if (span.local && span.nearEnd && span.farDriver) return true;
+        return SomeoneNeeds(span, me);
+    }
+
+    // The lock is still charging and the team is at it.
+    private bool LatchNeedsThis(ulong me)
+    {
+        if (latch == null || latch.Locked) return false;
+        foreach (var body in Bodies())
+            if (body.OwnerClientId != me && (body.transform.position - latch.transform.position).sqrMagnitude < 40f * 40f) return true;
         return false;
     }
 
@@ -135,24 +197,26 @@ public sealed class CoopDeviceHook : SabotageHook
             ulong me = LocalClient;
             // A crank someone else grabbed first.
             if (crank != null && HeldByOther(me)) return false;
-            // The near device matters until the far end is held: letting go before then drops the bridge,
-            // and whoever is on this side (the AI's own body included) can't cross.
-            if (nearEnd) return !OtherDriverActive();
-            // The far device matters while someone still has to come across.
-            return SomeoneStillBehind(me);
+            foreach (var span in spans)
+                if (SpanNeedsThis(span, me)) return true;
+            return LatchNeedsThis(me);
         }
     }
 
     public override bool TeamNeedsOperator => Available && !HeldByOther(LocalClient);
 
+    // Can a body standing there walk and jump to this device right now? Asked of the AI's route map, which
+    // knows which bridges are up.
     public override bool ReachableFrom(Vector3 feet)
     {
         if (!Ready()) return false;
-        if (Mathf.Abs(feet.y - transform.position.y) > 4f) return false;
-        if (bridge.Progress >= 0.999f) return true;
-        // The bridge is down: only from this device's own side.
-        float along = Along(feet);
-        return nearEnd ? along < 1f : along > bridgeLength - 1f;
+        if (Time.time - reachableAt < 0.5f && (feet - reachableFrom).sqrMagnitude < 1f) return reachable;
+        reachableAt = Time.time;
+        reachableFrom = feet;
+        var graph = PlatformGraph.Current;
+        if (graph == null) return reachable = Mathf.Abs(feet.y - transform.position.y) < 4f;
+        int from = graph.Nearest(feet), to = graph.Nearest(OperatePosition);
+        return reachable = from >= 0 && to >= 0 && (from == to || AStar.FindPath(graph, from, to, route, 6000));
     }
 
     public override float OperateRadius => plate != null ? Mathf.Min(plate.size.x, plate.size.y) * 0.5f : CrankReach;
@@ -172,7 +236,7 @@ public sealed class CoopDeviceHook : SabotageHook
     {
         hasStandSpot = true;
         standSpot = transform.position;
-        Vector3 preferred = Ready() ? bridgeStart + bridgeAxis * (bridgeLength * 0.5f) - transform.position : Vector3.forward;
+        Vector3 preferred = Ready() && spans.Count > 0 ? spans[0].start + spans[0].axis * (spans[0].length * 0.5f) - transform.position : Vector3.forward;
         preferred.y = 0f;
         if (preferred.sqrMagnitude < 0.01f) preferred = Vector3.forward;
         preferred.Normalize();
@@ -244,25 +308,38 @@ public sealed class CoopDeviceHook : SabotageHook
         if (gameplay != null) gameplay.AISetCrankHold(device.index, hold);
     }
 
-    // How likely letting go right now drops a teammate into the lava.
+    // How likely letting go right now drops a teammate.
     public override float DangerIfReleased(ulong aiClientId)
     {
-        if (!Ready() || !bridge.IsUp || OtherDriverActive()) return 0f;
+        if (!Ready()) return 0f;
         // A teammate sharing the plate keeps it down without the AI.
         if (plate != null && HeldByOther(aiClientId)) return 0f;
         float danger = 0f;
-        foreach (var body in Bodies())
+        foreach (var span in spans)
         {
-            if (body.OwnerClientId == aiClientId || !bridge.Contains(body.transform.position)) continue;
-            float along = Along(body.transform.position);
-            bool stranded = along > EscapeMargin && along < bridgeLength - EscapeMargin;
-            danger = Mathf.Max(danger, stranded ? 1f : 0.45f);
+            if (!span.bridge.IsUp || span.bridge.UpWithout(device)) continue;
+            foreach (var body in Bodies())
+            {
+                if (body.OwnerClientId == aiClientId || !span.bridge.Contains(body.transform.position)) continue;
+                float along = Along(span, body.transform.position);
+                bool stranded = along > EscapeMargin && along < span.length - EscapeMargin;
+                danger = Mathf.Max(danger, stranded ? 1f : 0.45f);
+            }
         }
         return danger;
     }
 
+    // A lock: stepping off only costs the team while it is charging, and more the fuller it is.
+    private float LatchValue => latch != null && latch.Charging ? latch.Charge : 0f;
+
+    public override float QuietSabotageValue(ulong aiClientId) => plate != null ? LatchValue : 0f;
+
+    public override bool IsCriticalMoment(ulong aiClientId, float aggression) =>
+        base.IsCriticalMoment(aiClientId, aggression) || (plate != null && LatchValue >= Mathf.Lerp(0.92f, 0.75f, aggression));
+
     // Plates: walk off. Cranks: let go.
     public override bool ReleasedByWalkingAway => plate != null;
-    public override bool ReturnAfterRelease => false;
+    // Nobody dies when a lock loses its charge, so the AI comes back as if it slipped.
+    public override bool ReturnAfterRelease => latch != null && LatchValue > 0f && DangerIfReleased(LocalClient) <= 0f;
     public override void Sabotage(ulong aiClientId) => LetGo();
 }

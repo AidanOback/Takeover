@@ -21,6 +21,9 @@ public class PossessionUI : NetworkBehaviour
 
     private void Update()
     {
+        if (IsOwner && manager == null)
+            manager = PossessionManager.Instance;
+
         if (!IsOwner || manager == null)
             return;
 

@@ -110,7 +110,7 @@ public sealed class TitleScreen : MonoBehaviour
             "You become a ghost. Solve the ghost puzzle (rings, switches or wisps) to take your body back before it ruins everything.\n\n" +
             "<b>WORKING TOGETHER</b>\n" +
             "Some bridges only stay up while a teammate <b>holds a crank</b> or <b>stands on a plate</b>. Choose who you trust. " +
-            "Carry the coloured cubes to the gate sockets. Grab feathers: they can save you from a fall. The team shares a pool of lives.";
+            "Carry the coloured cubes to the gate sockets. Grab feathers: they can save you from a fall. If anyone falls, the whole team starts the level again.";
         var left = UiKit.Label("Rules", howToPanel.transform, goal, new Vector2(-170, -20), new Vector2(660, 420), 15, TextAnchor.UpperLeft);
         left.supportRichText = true;
         string controls =

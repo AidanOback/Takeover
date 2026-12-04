@@ -12,7 +12,7 @@ public class LevelLoader : MonoBehaviour
 
     private void Update()
     {
-        if (Keyboard.current == null || GameplayInput.Blocked || TutorialCourse.Instance != null)
+        if (Keyboard.current == null || GameplayInput.Blocked || TutorialCourse.Instance != null || LobbyRoom.Instance != null)
             return;
 
         // Host test key: K loads Aidan's AI test course.

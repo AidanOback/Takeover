@@ -47,7 +47,7 @@ public sealed class CoopCrank : CoopDevice
         if (shownActive == value) return;
         shownActive = value;
         if (glow != null) glow.sharedMaterial = RuntimeArt.Glow(value ? activeColor : idleColor, value ? 3f : 1.6f);
-        if (label != null) label.SetText(value ? "HOLDING" : "HOLD  E", value ? activeColor : Color.white);
+        if (label != null) label.SetText(value ? "" : "E", Color.white);
         if (started) Sfx.Play(Sfx.Id.Click, transform.position, 0.7f);
     }
 

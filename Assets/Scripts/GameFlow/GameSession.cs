@@ -12,6 +12,8 @@ using UnityEngine.SceneManagement;
 public static class GameSession
 {
     public const string TitleScene = "Title";
+    // The scene that holds the NetworkManager. It is also the tutorial. Hosting loads it, starts the game, then
+    // takes everyone to the waiting room (LevelCatalog.LobbyScene), where the host picks a level.
     public const string LobbyScene = "SampleScene";
     public const string LevelScene = "Level1";
     public const ushort DefaultPort = 7777;

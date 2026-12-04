@@ -46,6 +46,10 @@ public class PossessionManager : NetworkBehaviour
     [SerializeField] private float maxPossessionSeconds = 75f;
     [Tooltip("No new possession for this long after the team resets.")]
     [SerializeField] private float graceAfterReset = 20f;
+    [Tooltip("A possession waits up to this long for everyone to be standing on solid floor, so the freeze can't catch someone mid-jump or on a bridge.")]
+    [SerializeField] private float waitForSolidFloor = 6f;
+    [Tooltip("When a possession ends, the player gets the body back once it is on solid floor, or after this long.")]
+    [SerializeField] private float handBackWithin = 2.5f;
 
     [Header("Difficulty")]
     [SerializeField] private float aggressionAfterKill = -0.15f;
@@ -56,11 +60,13 @@ public class PossessionManager : NetworkBehaviour
     private float nextPossessionAt = float.MaxValue;
     private float activeSince;
     private ulong lastPossessed = ulong.MaxValue;
+    private float handBackAt = -1f;     // > 0 while a finished possession waits for the body to land
 
     public float CountdownRemaining =>
         NetworkManager == null ? 0f : (float)(CountdownEndsAt.Value - NetworkManager.ServerTime.Time);
     public float SecondsUntilNextPossession => Mathf.Max(0, nextPossessionAt - Time.time);
     public static bool InTutorial => TutorialCourse.Instance != null;
+    public static bool InLobby => LobbyRoom.Instance != null;
 
     private void Awake()
     {
@@ -133,9 +139,36 @@ public class PossessionManager : NetworkBehaviour
     public void GhostTaskCompleted()
     {
         if (!IsServer || Phase.Value != PossessionPhase.Active) return;
-        AnnounceRpc("The possessed player broke free!", 3f, 0);
+        if (handBackAt > 0f) return;
+        AnnounceRpc("They broke free", 3f, 0);
         ChangeAggression(aggressionAfterSurvival);
-        EndPossession();
+        handBackAt = Time.time;
+    }
+
+    // Server: this body is standing on floor that will still be there in a few seconds
+    // (not in the air, not on a bridge that someone could drop).
+    public static bool OnSolidFloor(Vector3 body)
+    {
+        if (!Physics.Raycast(body, Vector3.down, out var hit, 1.45f, ~0, QueryTriggerInteraction.Ignore)) return false;
+        if (hit.collider.GetComponentInParent<CoopBridge>() != null) return false;
+        var course = Level1Course.Instance;
+        if (course != null && course.bridges != null)
+            foreach (var bridge in course.bridges)
+                if (bridge != null && bridge.Contains(body)) return false;
+        return true;
+    }
+
+    private bool EveryoneOnSolidFloor()
+    {
+        foreach (var client in NetworkManager.ConnectedClientsList)
+            if (client.PlayerObject != null && !OnSolidFloor(client.PlayerObject.transform.position)) return false;
+        return true;
+    }
+
+    private bool PossessedBodyOnSolidFloor()
+    {
+        return !NetworkManager.ConnectedClients.TryGetValue(PossessedClientId.Value, out var client) || client.PlayerObject == null ||
+            OnSolidFloor(client.PlayerObject.transform.position);
     }
 
     private bool showingGhostObjective;
@@ -145,21 +178,26 @@ public class PossessionManager : NetworkBehaviour
         UpdateGhostObjective();
         if (!IsServer || !IsSpawned) return;
 
-        if (!InTutorial && !LevelRules.LevelFinished)
+        if (!InTutorial && !InLobby && !LevelRules.LevelFinished)
         {
+            // The countdown freezes everyone where they are, so it waits (a little) until nobody is mid-jump or on a bridge.
             if (randomPossession && Phase.Value == PossessionPhase.None && !possessionRunning && Time.time >= nextPossessionAt &&
-                NetworkManager.ConnectedClientsIds.Count > 0)
+                NetworkManager.ConnectedClientsIds.Count > 0 &&
+                (Time.time >= nextPossessionAt + waitForSolidFloor || EveryoneOnSolidFloor()))
                 BeginPossession(PickVictim());
-            if (Phase.Value == PossessionPhase.Active && Time.time - activeSince > maxPossessionSeconds)
+            if (Phase.Value == PossessionPhase.Active && handBackAt < 0f && Time.time - activeSince > maxPossessionSeconds)
             {
-                AnnounceRpc("The possession wore off. Everyone made it.", 3f, 0);
+                AnnounceRpc("The possession wore off", 3f, 0);
                 ChangeAggression(aggressionAfterSurvival);
-                EndPossession();
+                handBackAt = Time.time;
             }
         }
+        // A finished possession hands the body back once the AI has it standing somewhere safe.
+        if (handBackAt > 0f && (Phase.Value != PossessionPhase.Active || Time.time - handBackAt > handBackWithin || PossessedBodyOnSolidFloor()))
+            EndPossession();
 
         // Host test keys: P starts a possession, O ends it.
-        if (GameplayInput.Blocked || InTutorial || Keyboard.current == null) return;
+        if (GameplayInput.Blocked || InTutorial || InLobby || Keyboard.current == null) return;
         if (Keyboard.current.pKey.wasPressedThisFrame && !possessionRunning)
             BeginPossession();
         if (Keyboard.current.oKey.wasPressedThisFrame)
@@ -227,6 +265,7 @@ public class PossessionManager : NetworkBehaviour
             return;
 
         bool wasRunning = possessionRunning || Phase.Value != PossessionPhase.None;
+        handBackAt = -1f;
         if (countdown != null) StopCoroutine(countdown);
         countdown = null;
         if (wasRunning) VoiceEpoch.Value++;
@@ -238,23 +277,23 @@ public class PossessionManager : NetworkBehaviour
         if (wasRunning) ScheduleNext(Random.Range(minSecondsBetween, maxSecondsBetween));
     }
 
-    // Server: after the AI kills someone and the team resets.
-    public void OnTeamReset()
+    // Server: someone died and the team was sent back. `aiKill`: it happened while a body was possessed.
+    public void OnTeamReset(bool aiKill = true)
     {
         if (!IsServer) return;
-        ChangeAggression(aggressionAfterKill);
+        if (aiKill) ChangeAggression(aggressionAfterKill);
         EndPossession();
         ScheduleNext(Mathf.Max(graceAfterReset, Random.Range(minSecondsBetween, maxSecondsBetween) * 0.5f));
     }
 
     // Levels without ghost puzzles (the AI test course): tell the possessed player what to do.
     public static string LevelGhostObjective =
-        "YOU ARE POSSESSED. The AI is controlling your body and will try to get your team killed.\nComplete your ghost task to break free. (Placeholder: press F)";
+        "YOU ARE POSSESSED\nPress F to break free";
 
     private void UpdateGhostObjective()
     {
         // The tutorial and Derek's ghost puzzles show their own instructions.
-        if (!IsSpawned || NetworkManager == null || InTutorial || GhostPuzzleManager.Instance != null)
+        if (!IsSpawned || NetworkManager == null || InTutorial || InLobby || GhostPuzzleManager.Instance != null)
         {
             if (showingGhostObjective) ObjectiveHUD.Clear();
             showingGhostObjective = false;
@@ -288,6 +327,6 @@ public class PossessionManager : NetworkBehaviour
     {
         yield return null;
         if (Phase.Value == PossessionPhase.Active && PossessedClientId.Value != NetworkManager.LocalClientId)
-            GameMessageHUD.Show("One of you is possessed. Trust no one.", 4f, 1);
+            GameMessageHUD.Show("One of you is possessed", 3f, 1);
     }
 }
