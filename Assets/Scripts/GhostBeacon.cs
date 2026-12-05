@@ -8,11 +8,13 @@ public sealed class GhostBeacon : MonoBehaviour
     public Transform bob;
     private Vector3 home;
 
+    // Remembers where the beacon rests.
     private void Awake()
     {
         if (bob != null) home = bob.localPosition;
     }
 
+    // Every frame: only show the beacon to a ghost in the tutorial, and bob it up and down.
     private void Update()
     {
         var network = Unity.Netcode.NetworkManager.Singleton;

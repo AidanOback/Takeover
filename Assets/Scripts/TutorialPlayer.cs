@@ -1,9 +1,9 @@
 using System.Collections;
 using Unity.Netcode;
 using UnityEngine;
-using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 
+// The tutorial's part of a player: puts you at the right spot in each scene and handles the ghost switch.
 public sealed class TutorialPlayer : NetworkBehaviour
 {
     public readonly NetworkVariable<bool> HasCheckpoint = new NetworkVariable<bool>(false);
@@ -17,34 +17,40 @@ public sealed class TutorialPlayer : NetworkBehaviour
     private PlayerMovement movement;
     private float nextGhostReport;
     private Coroutine placement;
+    // Finds the body's parts.
     private void Awake()
     {
         movement = GetComponent<PlayerMovement>();
         ghost = GetComponentInChildren<GhostMovement>(true);
         if (ghost != null) ghostView = ghost.GetComponentInChildren<Camera>(true);
     }
+    // Runs when your own player appears on the network: start listening for scene changes.
     public override void OnNetworkSpawn()
     {
-        if (!IsOwner) return;
+        // (A bot is put in its place by the level that spawned it.)
+        if (!Team.IsMine(this)) return;
         SceneManager.activeSceneChanged += OnSceneChanged;
         placement = StartCoroutine(PlaceForScene());
     }
+    // Stops listening when the player leaves the network.
     public override void OnNetworkDespawn()
     {
         SceneManager.activeSceneChanged -= OnSceneChanged;
         if (placement != null) StopCoroutine(placement);
     }
+    // A new scene opened: move to the right starting spot.
     private void OnSceneChanged(Scene oldScene, Scene newScene)
     {
-        if (!IsOwner) return;
+        if (!Team.IsMine(this)) return;
         if (placement != null) StopCoroutine(placement);
         placement = StartCoroutine(PlaceForScene());
     }
+    // Waits a moment for the scene to settle, then puts the player on its spawn point.
     private IEnumerator PlaceForScene()
     {
         yield return null;
         yield return null;
-        if (!IsSpawned || !IsOwner) yield break;
+        if (!IsSpawned || !Team.IsMine(this)) yield break;
         var course = TutorialCourse.Instance;
         if (course != null)
             movement.TeleportPlayer(course.SpawnPosition(OwnerClientId, HasCheckpoint.Value), course.startSpawn.rotation);
@@ -60,9 +66,10 @@ public sealed class TutorialPlayer : NetworkBehaviour
         }
         placement = null;
     }
+    // Every frame, for your own player: tell the host whether you are on the ground, and handle the ghost switch key.
     private void Update()
     {
-        if (!IsOwner || !IsSpawned) return;
+        if (!Team.IsMine(this) || !IsSpawned) return;
         var course = TutorialCourse.Instance;
         if (course == null) return;
         Grounded.Value = GetComponent<CharacterController>().isGrounded;
@@ -73,7 +80,7 @@ public sealed class TutorialPlayer : NetworkBehaviour
                 nextGhostReport = Time.unscaledTime + 0.05f;
                 GhostLocation.Value = ghostView.transform.position;
             }
-            if (Keyboard.current != null && Keyboard.current.eKey.wasPressedThisFrame && !GameplayInput.Blocked)
+            if (GameKeys.Pressed(GameKeys.Action.Use) && !GameplayInput.Blocked)
                 UseGhostSwitch();
         }
         // Also while possessed: the AI drives the body and can fall too.
@@ -85,13 +92,14 @@ public sealed class TutorialPlayer : NetworkBehaviour
         get
         {
             var course = TutorialCourse.Instance;
-            if (!IsOwner || !IsSpawned || GameplayInput.Blocked || course == null || !course.IsSpawned ||
+            if (!Team.IsMine(this) || !IsSpawned || GameplayInput.Blocked || course == null || !course.IsSpawned ||
                 !GameplayInput.IsGhost(OwnerClientId) || ghostView == null || !ghostView.isActiveAndEnabled) return false;
             return course.AimsAtSwitch(ghostView.transform.position, ghostView.transform.forward);
         }
     }
 
     private float nextSwitchHint;
+    // Presses the tutorial's ghost switch if you are a ghost and looking at it.
     public void UseGhostSwitch()
     {
         var course = TutorialCourse.Instance;
@@ -104,7 +112,7 @@ public sealed class TutorialPlayer : NetworkBehaviour
             float distance = Vector3.Distance(ghostView.transform.position, course.ghostSwitch.ClosestPoint(ghostView.transform.position));
             GameMessageHUD.Show(distance > TutorialCourse.SwitchUseDistance
                 ? "Too far away. Fly to the green switch by the exit (follow the purple beam)."
-                : "Look at the switch, then press E.", 2f);
+                : "Look at the switch, then press " + GameKeys.Name(GameKeys.Action.Use) + ".", 2f);
             return;
         }
         GhostLocation.Value = ghostView.transform.position;

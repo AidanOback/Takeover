@@ -18,17 +18,10 @@ public class FaceCustomizationStation : MonoBehaviour
     private bool editorOpen = false;
     private int openedOnFrame = -1;
 
-    private GameObject promptCanvas;
-    private Text prompt;
-
+    // Hooks up the editor's "Done" button.
     private void Awake()
     {
         WireDoneButton();
-
-        promptCanvas = new GameObject("Face station prompt");
-        var root = UiKit.Canvas(promptCanvas, 85);
-        prompt = UiKit.Label("Prompt", root, "", new Vector2(0, -62), new Vector2(600, 30), 17);
-        prompt.gameObject.AddComponent<Shadow>().effectDistance = new Vector2(1, -1);
     }
 
     // The Done button is wired to a station in the scene file. If that link is missing
@@ -48,17 +41,13 @@ public class FaceCustomizationStation : MonoBehaviour
         }
     }
 
-    private void OnDestroy()
-    {
-        if (promptCanvas != null) Destroy(promptCanvas);
-    }
-
+    // If the station is switched off while the editor is open, close the editor.
     private void OnDisable()
     {
         if (editorOpen) CloseEditor();
-        if (prompt != null) prompt.text = "";
     }
 
+    // A player walked up to the station. If it is the player on this machine, remember their face.
     private void OnTriggerEnter(Collider other)
     {
         PixelFace pixelFace =
@@ -67,7 +56,7 @@ public class FaceCustomizationStation : MonoBehaviour
         if (pixelFace == null)
             return;
 
-        if (!pixelFace.IsOwner)
+        if (!Team.IsMine(pixelFace))
             return;
 
         localPlayerColliders.Add(other);
@@ -78,6 +67,7 @@ public class FaceCustomizationStation : MonoBehaviour
             pixelFace.GetComponentInChildren<PlayerLook>();
     }
 
+    // A player walked away from the station.
     private void OnTriggerExit(Collider other)
     {
         PixelFace pixelFace =
@@ -86,7 +76,7 @@ public class FaceCustomizationStation : MonoBehaviour
         if (pixelFace == null)
             return;
 
-        if (!pixelFace.IsOwner)
+        if (!Team.IsMine(pixelFace))
             return;
 
         localPlayerColliders.Remove(other);
@@ -97,6 +87,7 @@ public class FaceCustomizationStation : MonoBehaviour
         PlayerLeft();
     }
 
+    // The local player is gone: close the editor and forget them.
     private void PlayerLeft()
     {
         localPlayerColliders.Clear();
@@ -119,15 +110,16 @@ public class FaceCustomizationStation : MonoBehaviour
         return false;
     }
 
+    // Every frame: show the "press to edit" hint when you are close, and open the editor on the key press.
     private void Update()
     {
         if (localPlayerColliders.Count > 0 && !PlayerStillHere()) PlayerLeft();
 
         bool canOpen = nearbyPlayerFace != null && !editorOpen && !GameplayInput.Blocked &&
             !GameplayInput.IsGhost(nearbyPlayerFace.OwnerClientId);
-        prompt.text = canOpen ? "Press E to edit your face" : "";
+        if (canOpen) GameHud.Hint(GameKeys.Name(GameKeys.Action.Use) + "   •   edit your face", 3);
 
-        if (canOpen && Keyboard.current != null && Keyboard.current.eKey.wasPressedThisFrame)
+        if (canOpen && GameKeys.Pressed(GameKeys.Action.Use))
         {
             OpenEditor();
             openedOnFrame = Time.frameCount;
@@ -138,16 +130,18 @@ public class FaceCustomizationStation : MonoBehaviour
     private void LateUpdate()
     {
         if (!editorOpen || Time.frameCount == openedOnFrame || Keyboard.current == null) return;
-        if (Keyboard.current.escapeKey.wasPressedThisFrame || Keyboard.current.eKey.wasPressedThisFrame)
+        // (Not when "use" is a mouse button: the editor is drawn in with clicks.)
+        if (Keyboard.current.escapeKey.wasPressedThisFrame || (!GameKeys.OnMouse(GameKeys.Action.Use) && GameKeys.Pressed(GameKeys.Action.Use)))
             CloseEditor();
     }
 
+    // Opens the face editor and stops the player from moving or looking around meanwhile.
     private void OpenEditor()
     {
         if (nearbyPlayerFace == null || faceEditor == null)
             return;
 
-        if (!nearbyPlayerFace.IsOwner)
+        if (!Team.IsMine(nearbyPlayerFace))
             return;
 
         faceEditor.OpenEditor(
@@ -164,6 +158,7 @@ public class FaceCustomizationStation : MonoBehaviour
         }
     }
 
+    // Closes the face editor and gives control back.
     private void CloseEditor()
     {
         if (!editorOpen)
@@ -181,6 +176,7 @@ public class FaceCustomizationStation : MonoBehaviour
         }
     }
 
+    // Called by the "Done" button.
     public void DoneEditing()
     {
         CloseEditor();

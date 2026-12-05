@@ -7,8 +7,10 @@ using UnityEngine.UI;
 public sealed class EndScreen : MonoBehaviour
 {
     private static EndScreen current;
+    public static bool Showing => current != null;
     private Text waiting;
 
+    // Puts the win or game-over screen up. Any older one is removed first.
     public static void Show(bool won, float seconds, int deaths)
     {
         if (current != null) Destroy(current.gameObject);
@@ -18,6 +20,7 @@ public sealed class EndScreen : MonoBehaviour
         Sfx.Play2D(won ? Sfx.Id.Fanfare : Sfx.Id.GameOver, 0.8f);
     }
 
+    // Builds the screen: title, time, deaths and the buttons.
     private void Build(bool won, float seconds, int deaths)
     {
         var root = UiKit.Canvas(gameObject, 300);
@@ -57,12 +60,14 @@ public sealed class EndScreen : MonoBehaviour
         }
     }
 
+    // The "play again" button: the host starts the level over.
     private void PlayAgain()
     {
         var course = Level1Course.Instance;
         if (course != null) course.RestartLevel();
     }
 
+    // While the screen is up, keep the mouse free and the game from reading keys.
     private void Update()
     {
         // Keep the cursor free and gameplay input blocked while this is up.
@@ -70,6 +75,7 @@ public sealed class EndScreen : MonoBehaviour
         Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
     }
 
+    // When the screen goes away, hand the mouse back to the game.
     private void OnDestroy()
     {
         if (current == this) current = null;

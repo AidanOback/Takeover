@@ -3,8 +3,10 @@ using UnityEngine;
 
 namespace Takeover.AI
 {
+    // How you get from one spot to the next: walk, drop down, or jump.
     public enum EdgeKind : byte { Walk, Drop, Jump }
 
+    // A link from one spot to another, with how hard it is to take.
     public struct GraphEdge
     {
         public int to;
@@ -12,6 +14,7 @@ namespace Takeover.AI
         public EdgeKind kind;
     }
 
+    // One spot a body can stand on.
     public sealed class GraphNode
     {
         public int id;
@@ -24,15 +27,15 @@ namespace Takeover.AI
         public bool Usable => surface != null && surface.enabled && surface.gameObject.activeInHierarchy;
     }
 
-    // Navigation graph for parkour courses, built by sampling the level's colliders.
-    // Nodes are standable points on a grid; edges are walks, drops off ledges and jumps across gaps.
-    // A jump edge is added only when the player's own jump physics can make it and the arc is clear.
-    // NavMesh can't cross gaps between platforms without hand-placed links, which is why this exists.
+    // The AI's map of a level. It is made by testing the level's floors, not drawn by hand.
+    // The map is a grid of spots a body can stand on, plus links between them: walk, drop off a ledge, or
+    // jump a gap. A jump link is only added when the player's real jump can make it with nothing in the way.
+    // (Unity's built-in path finding cannot jump gaps between platforms, which is why this exists.)
     //
     // Things that change while a level runs:
-    //   - Bridge planks that come and go (CoopBridge) are mapped as if they were up. Their nodes are only
-    //     usable while the plank is there, so a path crosses a bridge only while it exists.
-    //   - A moving platform (MovingPlatform) is one node that travels with it, joined by jump edges to every
+    // - Bridge planks that come and go (CoopBridge) are mapped as if they were up. Their spots only
+    // count while the plank is there, so a route crosses a bridge only while it exists.
+    // - A moving platform (MovingPlatform) is one spot that travels with it, linked by jumps to every
     //     ledge it passes close to. The AI waits for it to come within reach before jumping on or off.
     //   - Level 1's gate: the map is rebuilt once it has opened.
     public sealed class PlatformGraph
@@ -42,7 +45,7 @@ namespace Takeover.AI
         private static int builtVersion;
         // How much of the theoretical running jump the AI trusts for a timed jump onto or off a moving platform.
         public const float MovingJumpReach = 0.9f;
-        // Edges are only made for ledges the platform passes this close to, so the jump always comes within reach.
+        // Jump links are only made for ledges the platform passes this close to, so the jump is always within reach.
         private const float MovingEdgeReach = 0.85f;
         private const float PlatformInset = 0.6f;
 
@@ -64,9 +67,11 @@ namespace Takeover.AI
         // Call when platforms appear, disappear or move for good (for example a revealed path).
         public static void Invalidate() => dirty = true;
 
+        // Throws the map away when the game restarts in the editor.
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStatics() { Current = null; dirty = true; }
 
+        // The map for the current level. It is built the first time and again whenever the level changes.
         public static PlatformGraph Get(float jumpVelocity, float gravity, float runSpeed, float stepOffset)
         {
             StepHeight = Mathf.Max(0.05f, stepOffset - 0.02f);
@@ -145,6 +150,7 @@ namespace Takeover.AI
             c == null || c.isTrigger || c.GetComponentInParent<PlayerMovement>() != null || c.GetComponentInParent<CubePickup>() != null ||
             c.GetComponentInParent<MovingPlatform>() != null;
 
+        // Builds the whole map: find the spots to stand on, then link them up.
         private void Build(float jumpVelocity, float gravity, float runSpeed)
         {
             var timer = System.Diagnostics.Stopwatch.StartNew();
@@ -166,6 +172,7 @@ namespace Takeover.AI
             BuildMilliseconds = (float)timer.Elapsed.TotalMilliseconds;
         }
 
+        // Drops test points all over the level to find floor, then links points a body can walk, drop or jump between.
         private void Sample(float jumpVelocity, float gravity, float runSpeed)
         {
             // Level 1 is ringed by cliffs and rock columns nobody can reach: only map around the course itself.
@@ -319,12 +326,14 @@ namespace Takeover.AI
             }
         }
 
+        // Adds a one-way link between two spots.
         private void Add(GraphNode from, GraphNode to, float cost, EdgeKind kind)
         {
             from.edges.Add(new GraphEdge { to = to.id, cost = cost, kind = kind });
             EdgeCount++;
         }
 
+        // Distance along the ground, ignoring height.
         private static float Flat(Vector3 a, Vector3 b) { a.y = 0; b.y = 0; return Vector3.Distance(a, b); }
 
         // Horizontal distance coverable by a running jump that lands dy higher (negative = lower).
@@ -338,6 +347,7 @@ namespace Takeover.AI
             return runSpeed * 0.75f * t; // margin for acceleration smoothing and imperfect takeoff
         }
 
+        // Is there room for a body to stand at this point?
         private static bool Clear(Vector3 p, Collider[] buffer)
         {
             int count = Physics.OverlapCapsuleNonAlloc(p + Vector3.up * (AgentRadius + 0.1f), p + Vector3.up * (AgentHeight - AgentRadius),
@@ -346,6 +356,7 @@ namespace Takeover.AI
             return true;
         }
 
+        // Is this point inside something that kills (lava, a pit)?
         private static bool InKillVolume(Vector3 p, Collider[] buffer)
         {
             int count = Physics.OverlapSphereNonAlloc(p + Vector3.up * 0.5f, 0.4f, buffer, ~0, QueryTriggerInteraction.Collide);
@@ -353,6 +364,7 @@ namespace Takeover.AI
             return false;
         }
 
+        // Is there a wall between these two points?
         private static bool Blocked(Vector3 a, Vector3 b)
         {
             Vector3 up = Vector3.up * 0.9f;
@@ -397,6 +409,7 @@ namespace Takeover.AI
             return true;
         }
 
+        // The spot on the map closest to a position, or -1 if nothing is close.
         public int Nearest(Vector3 position, float maxDistance = 3f)
         {
             // Standing on a moving platform: that is where it is, whatever else is nearby.

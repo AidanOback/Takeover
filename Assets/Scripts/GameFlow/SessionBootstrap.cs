@@ -13,6 +13,7 @@ public sealed class SessionBootstrap : MonoBehaviour
     public PossessionManager possessionManagerPrefab;
     private NetworkManager manager;
 
+    // If a network manager already exists, this second copy removes itself.
     private void Awake()
     {
         manager = GetComponent<NetworkManager>();
@@ -25,16 +26,19 @@ public sealed class SessionBootstrap : MonoBehaviour
         }
     }
 
+    // Start listening for the server starting.
     private void Start()
     {
         if (manager != null) manager.OnServerStarted += SpawnSystems;
     }
 
+    // Stop listening.
     private void OnDestroy()
     {
         if (manager != null) manager.OnServerStarted -= SpawnSystems;
     }
 
+    // When the server starts, create the shared game systems (possession and so on) once.
     private void SpawnSystems()
     {
         if (PossessionManager.Instance != null || possessionManagerPrefab == null) return;

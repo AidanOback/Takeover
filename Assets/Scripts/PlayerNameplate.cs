@@ -1,13 +1,16 @@
+using Unity.Collections;
 using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.UI;
 
+// The name over a player's head (their username from PlayerProfile) and the bars that show they are talking.
 public sealed class PlayerNameplate : NetworkBehaviour
 {
     public readonly NetworkVariable<int> PlayerNumber = new NetworkVariable<int>(0);
-    public string DisplayName => PlayerNumber.Value == 1 ? "Aidan" : PlayerNumber.Value == 2 ? "Derek" : "Player " + PlayerNumber.Value;
-    public bool Speaking => GameVoiceChat.Instance != null && GameVoiceChat.Instance.IsSpeaking(OwnerClientId);
-    public bool IndicatorVisible => waveform != null && waveform.activeInHierarchy;
+    // Sent by the owner when they join or rename themselves; the server tidies it and keeps it unique.
+    public readonly NetworkVariable<FixedString32Bytes> Username = new NetworkVariable<FixedString32Bytes>(default);
+    public string DisplayName => Username.Value.Length > 0 ? Username.Value.ToString() : "Player " + PlayerNumber.Value;
+    public bool Speaking => GameVoiceChat.Instance != null && GameVoiceChat.Instance.IsSpeaking(Team.IdOf(this));
     private GameObject plate, waveform;
     private Text username;
     private Text redSplit, cyanSplit;
@@ -18,6 +21,7 @@ public sealed class PlayerNameplate : NetworkBehaviour
     private Vector3 localAnchor;
     private static readonly Color VoiceColor = new Color(0.3f, 0.95f, 0.78f);
 
+    // Runs when the player appears on the network. The host gives it a player number; your own player sends its name.
     public override void OnNetworkSpawn()
     {
         if (IsServer)
@@ -30,7 +34,13 @@ public sealed class PlayerNameplate : NetworkBehaviour
             }
             PlayerNumber.Value = highest + 1;
         }
-        if (!IsClient || IsOwner) return;
+        // (A bot is named by the host when it is spawned, and has a name tag on the host's screen too.)
+        if (Team.IsMine(this))
+        {
+            SubmitName();
+            PlayerProfile.Changed += SubmitName;
+        }
+        if (!IsClient || Team.IsMine(this)) return;
         float headHeight = 1.4f;
         Bounds antennaBounds = default;
         bool hasAntenna = false;
@@ -68,7 +78,7 @@ public sealed class PlayerNameplate : NetworkBehaviour
         cyanSplit.color = new Color(0.15f, 0.95f, 1f, 0.7f);
         redSplit.gameObject.SetActive(false);
         cyanSplit.gameObject.SetActive(false);
-        glitchRandom = new System.Random(unchecked((int)OwnerClientId * 397 + 17));
+        glitchRandom = new System.Random(unchecked((int)NetworkObjectId * 397 + 17));
         waveform = new GameObject("Speaking waveform", typeof(RectTransform));
         waveform.transform.SetParent(plate.transform, false);
         ((RectTransform)waveform.transform).anchoredPosition = new Vector2(0, 32);
@@ -83,6 +93,7 @@ public sealed class PlayerNameplate : NetworkBehaviour
         }
         waveform.SetActive(false);
     }
+    // Every frame: turn the name to face the camera and show the talking bars.
     private void LateUpdate()
     {
         if (plate == null) return;
@@ -109,10 +120,11 @@ public sealed class PlayerNameplate : NetworkBehaviour
         UpdateUsernameEffect();
         waveform.SetActive(Speaking);
         if (!Speaking) return;
-        float volume = Mathf.Clamp01(GameVoiceChat.Instance.SpeakingLevel(OwnerClientId) * 8);
+        float volume = Mathf.Clamp01(GameVoiceChat.Instance.SpeakingLevel(Team.IdOf(this)) * 8);
         for (int i = 0; i < bars.Length; i++)
             bars[i].sizeDelta = new Vector2(5, 7 + (10 + volume * 12) * (0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 16 + i * 1.7f)));
     }
+    // Makes the name flicker while the body is possessed.
     private void UpdateUsernameEffect()
     {
         var possession = PossessionManager.Instance;
@@ -145,5 +157,40 @@ public sealed class PlayerNameplate : NetworkBehaviour
         redSplit.gameObject.SetActive(true);
         cyanSplit.gameObject.SetActive(true);
     }
-    public override void OnNetworkDespawn() { if (plate != null) Destroy(plate); }
+    // Removes the name tag when the player leaves the network.
+    public override void OnNetworkDespawn()
+    {
+        PlayerProfile.Changed -= SubmitName;
+        if (plate != null) Destroy(plate);
+    }
+
+    // Sends your name to the host.
+    private void SubmitName() { if (IsSpawned && Team.IsMine(this)) SetNameRpc(PlayerProfile.Name); }
+
+    // Host: cleans up the name and adds a number if someone else already has it.
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+    private void SetNameRpc(FixedString32Bytes wanted)
+    {
+        string name = PlayerProfile.Clean(wanted.ToString());
+        if (name == "") return;
+        // Two players with the same name: the later one gets a number.
+        string unique = name;
+        for (int n = 2; n < 20 && NameTaken(unique); n++)
+        {
+            string suffix = " " + n;
+            unique = (name.Length + suffix.Length > PlayerProfile.MaxLength ? name.Substring(0, PlayerProfile.MaxLength - suffix.Length) : name) + suffix;
+        }
+        Username.Value = unique;
+    }
+
+    // Is another player already using this name?
+    private bool NameTaken(string name)
+    {
+        foreach (var player in NetworkManager.SpawnManager.PlayerObjects)
+        {
+            var other = player != null ? player.GetComponent<PlayerNameplate>() : null;
+            if (other != null && other != this && other.Username.Value.ToString() == name) return true;
+        }
+        return false;
+    }
 }

@@ -21,6 +21,7 @@ public sealed class Checkpoint : MonoBehaviour
         return spawn.position + right * ((column - 1.5f) * 1.4f) - forward * (row * 1.4f);
     }
 
+    // Lights the checkpoint up when the team has reached it, and dims it when they have not.
     public void ShowReached(bool reached)
     {
         int value = reached ? 1 : 0;

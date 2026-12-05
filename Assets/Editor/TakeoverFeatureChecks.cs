@@ -16,6 +16,7 @@ public static class TakeoverFeatureChecks
     private static int passed;
     private static uint epoch;
 
+    // Menu item: checks the voice code and that the item prefabs are installed.
     [MenuItem("Takeover/Checks/Audio and installed assets")]
     public static void RunDataChecks()
     {
@@ -70,6 +71,7 @@ public static class TakeoverFeatureChecks
         Debug.Log(LastResult);
     }
 
+    // Starts a host and runs the in-game checks one step at a time.
     public static void StartHostChecks()
     {
         if (!Application.isPlaying || NetworkManager.Singleton == null || NetworkManager.Singleton.IsListening)
@@ -79,6 +81,7 @@ public static class TakeoverFeatureChecks
         NetworkManager.Singleton.StartHost();
         EditorApplication.update -= Tick; EditorApplication.update += Tick;
     }
+    // Runs the next step of the in-game checks.
     private static void Tick()
     {
         if (!Application.isPlaying) { EditorApplication.update -= Tick; return; }
@@ -162,12 +165,14 @@ public static class TakeoverFeatureChecks
         }
     }
     private static void Invoke(string name, params object[] arguments) => typeof(HotbarInventory).GetMethod(name, BindingFlags.NonPublic | BindingFlags.Instance).Invoke(inventory, arguments);
+    // Moves the test player to a position.
     private static void Teleport(Vector3 position)
     {
         var controller = inventory.GetComponent<CharacterController>();
         controller.enabled = false; inventory.transform.position = position; controller.enabled = true;
         Physics.SyncTransforms();
     }
+    // Counts a passed check, or stops with an error if it failed.
     private static void Check(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException(message);

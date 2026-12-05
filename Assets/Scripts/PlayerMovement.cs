@@ -1,5 +1,4 @@
 using UnityEngine;
-using UnityEngine.InputSystem;
 using Unity.Netcode;
 
 // Supplies input in place of the keyboard (the possessed-body AI). It is keyboard-shaped on purpose:
@@ -12,6 +11,7 @@ public interface IBodyInputSource
     bool Sprint { get; }
 }
 
+// Walking, sprinting, jumping and falling. Runs on the machine that owns the body; the others just see where it is.
 [RequireComponent(typeof(CharacterController))]
 public class PlayerMovement : NetworkBehaviour
 {
@@ -21,18 +21,15 @@ public class PlayerMovement : NetworkBehaviour
     public float gravity = -19.62f;
     public float jumpHeight = 1.5f;
 
-    [Header("Momentum Settings")]
-    public float movementSmoothTime = 0.1f;
-    public float speedSmoothTime = 0.15f;
-
-    [Header("Knockback")]
-    public float groundKnockbackDrag = 7f;
-    public float airKnockbackDrag = 1.2f;
-
-    [Header("Input Bindings")]
-    public InputActionReference moveAction;
-    public InputActionReference jumpAction;
-    public InputActionReference sprintAction;
+    // How long it takes to reach full speed, to stop, and to change direction in the air (seconds).
+    // Short on the ground, so the body starts and stops when the keys do instead of gliding.
+    private const float GroundStartSeconds = 0.08f, GroundStopSeconds = 0.05f, AirSteerSeconds = 0.22f;
+    private const float SpeedChangePerSecond = 30f;      // walk <-> sprint, metres per second per second
+    // A push throws the body about three metres and is over in half a second. On the ground it is scrubbed
+    // off quickly; in the air it carries a little further, so a push near an edge still sends someone over.
+    private const float KnockbackGroundDrag = 12f, KnockbackGroundFriction = 5f, KnockbackAirDrag = 3f;
+    // For a moment after being pushed the keys count for less: a push can't simply be walked off.
+    private const float StaggerSeconds = 0.3f, StaggerControl = 0.3f;
 
     // Multiplies gravity (the Feather clutch lowers it briefly).
     public float GravityScale { get; set; } = 1f;
@@ -43,9 +40,8 @@ public class PlayerMovement : NetworkBehaviour
     private bool isGrounded;
 
     private Vector2 currentInputVector;
-    private Vector2 smoothInputVelocity;
     private float currentSpeed;
-    private float speedSmoothVelocity;
+    private float staggerUntil;
 
     // Moving platforms: the one the body stands on (or is still above, mid-jump), and the speed it leaves the body with.
     private MovingPlatform platform;
@@ -65,9 +61,17 @@ public class PlayerMovement : NetworkBehaviour
     // The moving platform under the feet, if any.
     public MovingPlatform Platform => grounded ? platform : null;
     public Vector3 Velocity { get; private set; }
+    // True for a moment after a push lands (the hit reaction).
+    public bool Staggered => Time.time < staggerUntil;
     public float JumpVelocity => Mathf.Sqrt(jumpHeight * -2f * gravity);
 
-    private void Awake() => controller = GetComponent<CharacterController>();
+    // Finds the body's parts and adds the leg and arm swinging.
+    private void Awake()
+    {
+        controller = GetComponent<CharacterController>();
+        // Every body, on every machine, swings its legs and arms from how it is moving.
+        if (GetComponent<PlayerAnimator>() == null) gameObject.AddComponent<PlayerAnimator>();
+    }
 
     // Owner only: set the upward speed (used by the Feather clutch item).
     public void Launch(float upwardSpeed)
@@ -76,6 +80,7 @@ public class PlayerMovement : NetworkBehaviour
         velocity.y = Mathf.Max(velocity.y, upwardSpeed);
     }
 
+    // Moves the body straight to a place (respawns and resets).
     public void TeleportPlayer(Vector3 position, Quaternion rotation)
     {
         if (!IsOwner) return;
@@ -86,8 +91,9 @@ public class PlayerMovement : NetworkBehaviour
         knockback = Vector3.zero;
         planar = carry = Vector3.zero;
         platform = null;
-        currentInputVector = smoothInputVelocity = Vector2.zero;
-        currentSpeed = speedSmoothVelocity = 0;
+        currentInputVector = Vector2.zero;
+        currentSpeed = 0;
+        staggerUntil = 0;
         controller.enabled = wasEnabled;
         var networkTransform = GetComponent<Unity.Netcode.Components.NetworkTransform>();
         if (networkTransform != null && IsSpawned) networkTransform.Teleport(position, rotation, transform.localScale);
@@ -97,57 +103,53 @@ public class PlayerMovement : NetworkBehaviour
     public void AddKnockback(Vector3 impulse)
     {
         if (!IsOwner) return;
-        knockback += new Vector3(impulse.x, 0, impulse.z);
+        // A second push while the first is still carrying the body replaces it instead of stacking up.
+        Vector3 flat = new Vector3(impulse.x, 0, impulse.z);
+        knockback = Vector3.ClampMagnitude(knockback * 0.35f + flat, Mathf.Max(flat.magnitude, knockback.magnitude));
         if (impulse.y > 0) velocity.y = Mathf.Max(velocity.y, impulse.y);
+        staggerUntil = Time.time + StaggerSeconds;
     }
 
-    private void OnEnable() => EnableActions();
-
-    // The input actions are one shared asset used by every player object on this machine, so they are never
-    // switched off here: a teammate's body being disabled or removed (they left the game) used to take the
-    // local player's controls with it.
-    private void EnableActions()
-    {
-        if (moveAction != null && !moveAction.action.enabled) moveAction.action.Enable();
-        if (jumpAction != null && !jumpAction.action.enabled) jumpAction.action.Enable();
-        if (sprintAction != null && !sprintAction.action.enabled) sprintAction.action.Enable();
-    }
-
+    // Every frame: read the keys (or the AI), then move, jump, fall and ride platforms.
     private void Update()
     {
         if (!IsOwner) return;
-        EnableActions();
         Vector3 start = transform.position;
         float dt = Time.deltaTime;
         FollowPlatform(dt);
         if (grounded && velocity.y < 0) velocity.y = -2f;
 
         bool aiDriving = ExternalInput != null && ExternalInput.IsDriving;
-        if (!aiDriving && (GameplayInput.Blocked || GameplayInput.MovementFrozen))
+        // A bot's body is the host's, but the host's keys are never for it: when its AI isn't driving, it stands.
+        if (!aiDriving && (GameplayInput.Blocked || GameplayInput.MovementFrozen || Team.IsBot(this)))
         {
             // No new input. On the ground the body stops; in the air it finishes the jump it was making.
-            currentInputVector = smoothInputVelocity = Vector2.zero;
+            currentInputVector = Vector2.zero;
             if (grounded) planar = Vector3.zero;
             else controller.Move(planar * dt);
         }
         else
         {
             //Speed and Sprinting
-            bool sprinting = aiDriving ? ExternalInput.Sprint : sprintAction != null && sprintAction.action.IsPressed();
+            bool sprinting = aiDriving ? ExternalInput.Sprint : GameKeys.Held(GameKeys.Action.Sprint);
             float targetSpeed = sprinting ? sprintSpeed : walkSpeed;
-            currentSpeed = Mathf.SmoothDamp(currentSpeed, targetSpeed, ref speedSmoothVelocity, speedSmoothTime);
+            currentSpeed = Mathf.MoveTowards(Mathf.Max(currentSpeed, walkSpeed), targetSpeed, SpeedChangePerSecond * dt);
 
             //Movement
             Vector2 targetInput;
             if (aiDriving) targetInput = Vector2.ClampMagnitude(ExternalInput.MoveInput, 1f);
-            else targetInput = moveAction.action.ReadValue<Vector2>();
-            currentInputVector = Vector2.SmoothDamp(currentInputVector, targetInput, ref smoothInputVelocity, movementSmoothTime);
+            else targetInput = GameKeys.Move;       // the keys chosen in Settings > Keys
+            if (Staggered) targetInput *= StaggerControl;
+            // Straight-line ramps: quick to start, quicker to stop, slower to change course in the air.
+            bool stopping = targetInput.sqrMagnitude < currentInputVector.sqrMagnitude - 0.0001f;
+            float seconds = !grounded ? AirSteerSeconds : stopping ? GroundStopSeconds : GroundStartSeconds;
+            currentInputVector = Vector2.MoveTowards(currentInputVector, targetInput, dt / seconds);
             Vector3 move = transform.right * currentInputVector.x + transform.forward * currentInputVector.y;
             planar = move * currentSpeed;
             controller.Move(planar * dt);
 
             //Jumping (a moment after walking off an edge still counts)
-            bool jump = aiDriving ? ExternalInput.Jump : jumpAction != null && jumpAction.action.IsPressed();
+            bool jump = aiDriving ? ExternalInput.Jump : GameKeys.Held(GameKeys.Action.Jump);
             if (jump && (grounded || Time.time - lastGroundedAt < CoyoteSeconds))
             {
                 velocity.y = JumpVelocity;
@@ -207,6 +209,7 @@ public class PlayerMovement : NetworkBehaviour
         }
     }
 
+    // The moving platform under the feet, if there is one.
     private MovingPlatform PlatformBelow(float reach)
     {
         Vector3 origin = transform.TransformPoint(controller.center);
@@ -216,14 +219,17 @@ public class PlayerMovement : NetworkBehaviour
             ? hit.collider.GetComponentInParent<MovingPlatform>() : null;
     }
 
+    // Slides the body along after a shove. The push fades out quickly.
     private void ApplyKnockback()
     {
-        if (knockback.sqrMagnitude < 0.0001f) { knockback = Vector3.zero; return; }
+        if (knockback.sqrMagnitude < 0.01f) { knockback = Vector3.zero; return; }
         controller.Move(knockback * Time.deltaTime);
-        float drag = grounded ? groundKnockbackDrag : airKnockbackDrag;
-        knockback = Vector3.MoveTowards(knockback, Vector3.zero, knockback.magnitude * drag * Time.deltaTime);
+        float speed = knockback.magnitude;
+        float loss = grounded ? speed * KnockbackGroundDrag + KnockbackGroundFriction : speed * KnockbackAirDrag;
+        knockback = Vector3.MoveTowards(knockback, Vector3.zero, loss * Time.deltaTime);
     }
 
+    // Works out how fast the body actually moved this frame.
     private void TrackVelocity(Vector3 start)
     {
         if (Time.deltaTime > 0) Velocity = (transform.position - start) / Time.deltaTime;

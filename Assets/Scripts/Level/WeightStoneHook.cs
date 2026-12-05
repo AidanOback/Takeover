@@ -6,7 +6,7 @@ using UnityEngine;
 // While a stone is the only thing keeping a bridge up and teammates still have to cross, the AI "stands guard"
 // next to the plate like a helpful teammate (TeamNeedsOperator). At its critical moment (someone out on the
 // bridge) it picks the stone up (Sabotage), which drops the bridge. The stone ends up in the possessed body's
-// hotbar. It runs on the possessed player's machine and only uses what every machine knows.
+// hotbar. It runs on the machine that owns the AI's body and only uses what every machine knows.
 public sealed class WeightStoneHook : SabotageHook
 {
     private const float GuardRadius = 2.2f;
@@ -24,7 +24,7 @@ public sealed class WeightStoneHook : SabotageHook
     {
         if (!StoneHere) return false;
         foreach (var player in FindObjectsByType<PlayerMovement>())
-            if (player.IsSpawned && player.OwnerClientId != ignore && plate.BodyOnPlate(player.transform.position)) return false;
+            if (player.IsSpawned && Team.IdOf(player) != ignore && plate.BodyOnPlate(player.transform.position)) return false;
         foreach (var bridge in Course.bridges)
         {
             if (bridge == null || !bridge.DrivenBy(plate)) continue;
@@ -49,6 +49,7 @@ public sealed class WeightStoneHook : SabotageHook
 
     public override float OperateRadius => 0.9f;
 
+    // Is the AI standing close enough to the plate to count as guarding the stone?
     public override bool Covers(Vector3 feet)
     {
         Vector3 flat = feet - transform.position;
@@ -59,6 +60,7 @@ public sealed class WeightStoneHook : SabotageHook
 
     public override bool TeamNeedsOperator => Available && StoneAlone(LocalClient) && SomeoneStillToCross(LocalClient);
 
+    // How bad it would be if the AI took the stone right now. High when a person is on a bridge the stone holds up.
     public override float DangerIfReleased(ulong aiClientId)
     {
         if (!StoneAlone(aiClientId)) return 0f;
@@ -66,7 +68,7 @@ public sealed class WeightStoneHook : SabotageHook
         {
             if (bridge == null || !bridge.DrivenBy(plate) || !bridge.IsUp) continue;
             foreach (var player in FindObjectsByType<PlayerMovement>())
-                if (player.IsSpawned && player.OwnerClientId != aiClientId && bridge.Contains(player.transform.position)) return 1f;
+                if (player.IsSpawned && Team.IdOf(player) != aiClientId && !Team.IsBot(player) && bridge.Contains(player.transform.position)) return 1f;
         }
         return 0f;
     }
@@ -75,25 +77,25 @@ public sealed class WeightStoneHook : SabotageHook
     public override bool ReleasedByWalkingAway => false;
     public override bool ReturnAfterRelease => false;
 
+    // The AI's dirty trick: it picks the stone up off the plate.
     public override void Sabotage(ulong aiClientId)
     {
         if (Time.time < nextTake || plate == null) return;
         nextTake = Time.time + 1f;
-        var manager = NetworkManager.Singleton;
-        var body = manager != null && manager.LocalClient != null ? manager.LocalClient.PlayerObject : null;
-        var gameplay = body != null ? body.GetComponent<PlayerGameplay>() : null;
-        if (gameplay != null) gameplay.AITakeStone(plate.index);
+        if (AskerGameplay != null && AskerGameplay.IsSpawned) AskerGameplay.AITakeStone(plate.index);
     }
 
+    // Is another player still close by who might need this plate?
     private bool SomeoneStillToCross(ulong me)
     {
         foreach (var player in FindObjectsByType<PlayerMovement>())
         {
-            if (!player.IsSpawned || player.OwnerClientId == me) continue;
+            if (!player.IsSpawned || Team.IdOf(player) == me) continue;
             if ((player.transform.position - transform.position).sqrMagnitude < 14f * 14f) return true;
         }
         return false;
     }
 
-    private static ulong LocalClient => NetworkManager.Singleton != null ? NetworkManager.Singleton.LocalClientId : ulong.MaxValue;
+    // The AI body that is asking (see SabotageHook.Asker).
+    private static ulong LocalClient => Asker;
 }

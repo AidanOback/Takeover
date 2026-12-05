@@ -47,6 +47,7 @@ public sealed class TutorialCourse : NetworkBehaviour
     }
 
     private void Awake() => Instance = this;
+    // Runs when the tutorial appears on the network.
     public override void OnNetworkSpawn()
     {
         Instance = this;
@@ -60,23 +61,27 @@ public sealed class TutorialCourse : NetworkBehaviour
                 if (player != null) player.HasCheckpoint.Value = false;
             }
     }
+    // Stops listening and clears the hint when the tutorial leaves the network.
     public override void OnNetworkDespawn()
     {
         PathRevealed.OnValueChanged -= OnPathChanged;
         ObjectiveHUD.Clear();
     }
+    // Clears the "current tutorial" pointer when this is destroyed.
     public override void OnDestroy()
     {
         if (Instance == this) Instance = null;
         base.OnDestroy();
     }
     private void OnPathChanged(bool oldValue, bool value) => ApplyPath();
+    // Shows or hides the hidden path, and tells the AI's map that the floor changed.
     private void ApplyPath()
     {
         Takeover.AI.PlatformGraph.Invalidate();
         if (revealedGround != null) revealedGround.SetActive(PathRevealed.Value);
     }
 
+    // Every frame: update the hint, and on the host check the plates, the finish and falls.
     private void Update()
     {
         if (IsSpawned)
@@ -134,6 +139,7 @@ public sealed class TutorialCourse : NetworkBehaviour
         if (Charge.Value >= 1f) PathRevealed.Value = true;
     }
 
+    // Is this player standing on a given surface inside a given area?
     private bool BodyOnSurface(TutorialPlayer player, BoxCollider area, Collider surface)
     {
         if (area == null || surface == null || !player.Grounded.Value || !area.bounds.Contains(player.transform.position)) return false;
@@ -173,6 +179,7 @@ public sealed class TutorialCourse : NetworkBehaviour
         if (material != null && switchRenderer.sharedMaterial != material) switchRenderer.sharedMaterial = material;
     }
 
+    // A ghost says it pressed the tutorial switch. The host checks it is looking at it, then reveals the path.
     [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
     public void PressGhostSwitchRpc(Vector3 eye, Vector3 forward, RpcParams rpcParams = default)
     {
@@ -182,26 +189,33 @@ public sealed class TutorialCourse : NetworkBehaviour
         if (!AimsAtSwitch(eye, forward, 12f, 0.75f)) return;
         PossessionManager.Instance.GhostTaskCompleted();
     }
+    // Is every number in this vector a real number? (Guards against bad data from a client.)
     private static bool Finite(Vector3 value) => !float.IsNaN(value.x) && !float.IsNaN(value.y) && !float.IsNaN(value.z) &&
         !float.IsInfinity(value.x) && !float.IsInfinity(value.y) && !float.IsInfinity(value.z);
+    // Host: the tutorial is done. Move everyone on to the waiting room.
     private void AdvanceLevel()
     {
         if (loading || PossessionManager.Instance == null || PossessionManager.Instance.Phase.Value != PossessionManager.PossessionPhase.None) return;
         loading = true;
         MarkFinishedRpc();
-        var status = NetworkManager.SceneManager.LoadScene(nextScene, LoadSceneMode.Single);
+        // After the tutorial everyone gathers in the lobby, with the first real level up next.
+        string scene = LevelCatalog.HasLobby ? LevelCatalog.LobbyScene : nextScene;
+        LevelCatalog.Suggested = Mathf.Min(1, LevelCatalog.Levels.Length - 1);
+        var status = NetworkManager.SceneManager.LoadScene(scene, LoadSceneMode.Single);
         if (status != SceneEventProgressStatus.Started)
         {
             loading = false;
-            Debug.LogError("Tutorial could not load " + nextScene + ": " + status);
+            Debug.LogError("Tutorial could not load " + scene + ": " + status);
         }
     }
+    // Everyone: remember to show "tutorial finished" in the next scene.
     [Rpc(SendTo.ClientsAndHost)]
     private void MarkFinishedRpc()
     {
         foreach (var player in FindObjectsByType<TutorialPlayer>())
             if (player.IsOwner) player.ShowCompletionOnNextScene = true;
     }
+    // Where a player appears in the tutorial. Players are spread out in rows of three.
     public Vector3 SpawnPosition(ulong client, bool checkpoint)
     {
         Vector3 center = (checkpoint ? checkpointSpawn : startSpawn).position;
@@ -220,7 +234,8 @@ public sealed class TutorialCourse : NetworkBehaviour
         if (possession.Phase.Value == PossessionManager.PossessionPhase.Countdown)
             text = "Someone is being possessed...";
         else if (GameplayInput.IsGhost(me))
-            text = "YOU ARE POSSESSED\nFly to the switch and press E.   Space / Ctrl: up / down";
+            text = "YOU ARE POSSESSED\nFly to the switch and press " + GameKeys.Name(GameKeys.Action.Use) + ".   " +
+                GameKeys.Name(GameKeys.Action.Jump) + " / " + GameKeys.Name(GameKeys.Action.FlyDown) + ": up / down";
         else if (TaskRunning)
         {
             text = "Everyone on a plate   " + percent + "%";

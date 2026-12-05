@@ -1,6 +1,7 @@
 using Unity.Netcode;
 using UnityEngine;
 
+// Shows the "you are possessed" text on your own screen.
 public class PossessionUI : NetworkBehaviour
 {
     [Header("UI")]
@@ -9,9 +10,10 @@ public class PossessionUI : NetworkBehaviour
 
     private PossessionManager manager;
 
+    // Runs when the player appears on the network. Only your own player shows this.
     public override void OnNetworkSpawn()
     {
-        if (!IsOwner)
+        if (!Team.IsMine(this))
             return;
 
         manager = PossessionManager.Instance;
@@ -19,12 +21,13 @@ public class PossessionUI : NetworkBehaviour
         SetPossessionUI(false);
     }
 
+    // Every frame: show the text while you are possessed and hide it otherwise.
     private void Update()
     {
-        if (IsOwner && manager == null)
+        if (Team.IsMine(this) && manager == null)
             manager = PossessionManager.Instance;
 
-        if (!IsOwner || manager == null)
+        if (!Team.IsMine(this) || manager == null)
             return;
 
         bool shouldShow =
@@ -39,6 +42,7 @@ public class PossessionUI : NetworkBehaviour
         SetPossessionUI(shouldShow);
     }
 
+    // Shows or hides the text.
     private void SetPossessionUI(bool show)
     {
         if (possessedTitle != null)

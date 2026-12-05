@@ -17,12 +17,14 @@ public sealed class PlayerVitals : NetworkBehaviour
 
     public bool AwaitingRespawn => Time.time < deadUntil;
 
+    // Finds the body's parts.
     private void Awake()
     {
         movement = GetComponent<PlayerMovement>();
         controller = GetComponent<CharacterController>();
     }
 
+    // A few times a second, for your own player: did you fall out of the level or touch something deadly?
     private void Update()
     {
         if (!IsOwner || !IsSpawned || PossessionManager.InTutorial || Level1Course.Instance != null || Time.time < nextCheck || AwaitingRespawn) return;
@@ -46,6 +48,7 @@ public sealed class PlayerVitals : NetworkBehaviour
         }
     }
 
+    // Tells the host you died and holds still until it answers.
     private void Die()
     {
         // Hold still until the server answers; resend if the answer never comes.
@@ -56,6 +59,7 @@ public sealed class PlayerVitals : NetworkBehaviour
     [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
     private void DiedRpc() => TeamDirector.OnPlayerDied(OwnerClientId);
 
+    // Tells the host you walked into a checkpoint. The host checks you are really there.
     [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
     private void ReachedCheckpointRpc(int index)
     {
@@ -79,6 +83,7 @@ public sealed class PlayerVitals : NetworkBehaviour
         ai.OnRespawned();
     }
 
+    // The host puts you back at a checkpoint.
     [Rpc(SendTo.Owner)]
     public void RespawnRpc(int checkpoint)
     {

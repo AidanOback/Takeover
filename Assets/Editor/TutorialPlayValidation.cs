@@ -5,9 +5,11 @@ using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 
+// A test that walks a player through the tutorial with made-up key presses and checks each step works.
 public static class TutorialPlayValidation
 {
     public static string Result { get; private set; } = "Not run";
+    // Starts the test. Needs Play Mode with a host running.
     public static void Run()
     {
         if (!Application.isPlaying || NetworkManager.Singleton == null || !NetworkManager.Singleton.IsHost) throw new System.InvalidOperationException("Start a tutorial host first.");
@@ -16,6 +18,7 @@ public static class TutorialPlayValidation
         movement.StartCoroutine(Route(movement));
     }
     private static void Keys(params Key[] keys) => InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState(keys));
+    // The route the test player takes, step by step.
     private static IEnumerator Route(PlayerMovement movement)
     {
         var course = TutorialCourse.Instance;
@@ -118,14 +121,15 @@ public static class TutorialPlayValidation
         Result = "Walking onto green finish pad";
         Keys(Key.W);
         float timeout = Time.unscaledTime + 5;
-        while (SceneManager.GetActiveScene().name != "Level1" && Time.unscaledTime < timeout) yield return null;
+        while (SceneManager.GetActiveScene().name != LevelCatalog.LobbyScene && Time.unscaledTime < timeout) yield return null;
         Keys();
         yield return new WaitForSecondsRealtime(0.3f);
-        if (SceneManager.GetActiveScene().name != "Level1" || Object.FindAnyObjectByType<TutorialFinishedMessage>() == null)
+        if (SceneManager.GetActiveScene().name != LevelCatalog.LobbyScene || Object.FindAnyObjectByType<TutorialFinishedMessage>() == null)
         { Fail("Finish pad/next-level completion message failed"); yield break; }
         ScreenCapture.CaptureScreenshot("Logs/FeatureValidation/tutorial-finished.png");
         Result = "PASS: fall recovery, all six physical jumps, automatic possession, shortcut/range checks, forgiving targeted E prompt, looking-away dismissal, real E interaction, plate bridge charge, voice restoration, green-pad transition and tutorial finished message.";
         Debug.Log(Result);
     }
+    // Stops the test and reports what went wrong.
     private static void Fail(string message) { Keys(); Result = "FAIL: " + message; Debug.LogError(Result); }
 }

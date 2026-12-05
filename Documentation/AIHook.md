@@ -1,59 +1,27 @@
-# The AI hook: what Aidan's AI can ask the level
+# The AI and the level: how they talk to each other
 
-Everything here is **server-side**. Code: `Assets/Scripts/Coop/CoopSupport.cs`.
+Derek's first version of this page described a server-side "hook" (`ICoopSupport`, `CoopSupports`, `PlayerDeaths.Died`). Nothing ever called it once the AI moved onto the possessed player's own machine, so that code was removed in the December 2026 cleanup. This page says how it works now.
 
-## How it ended up wired (combined branch)
+## Cranks, plates and bridges
 
-The AI runs on the possessed player's own machine, not on the server, so it can't read the holder and dependent lists below. It uses the same devices through `Assets/Scripts/AI/CoopDeviceHook.cs`, which works from what every machine knows (where the bodies are and `Level1Course.ActiveDevices`). See "Level 1: cranks, plates and bridges" in `Documentation/AI.md`.
+The AI runs on the machine that owns the body (the possessed player's, or the host's for a bot). It uses the level's devices through `Assets/Scripts/AI/CoopDeviceHook.cs`, which only needs what every machine knows: where the bodies are and which devices are on (`Level1Course.ActiveDevices`). See "Level 1: cranks, plates and bridges" in [AI.md](AI.md).
 
-- **Cranks:** the AI holds and lets go through `PlayerGameplay.AISetCrankHold`, a server RPC that is only accepted while that body is possessed. The server-side `ServerSetHeld` is unchanged.
-- **Deaths:** `TeamDirector` sets `PlayerDeaths.OverrideRespawn`. If anyone other than the possessed body dies during a possession, everyone goes back to the checkpoint (`RespawnEveryone()`) and the possession ends. Otherwise the default single respawn runs.
-- **Ghost puzzles:** `Solve` calls `PossessionManager.GhostTaskCompleted()` instead of `EndPossession()`, so the team is told and the AI's difficulty goes up.
-- **Navigation:** the AI doesn't use NavMesh. Its own map handles the bridges and the moving platforms.
-- **Start of the level:** `Level1Course` ignores deaths for the first 3 s. Players arrive still standing at their tutorial position, which is below the lava's height, and the team was losing a life on every load.
-
-The rest of this page is Derek's original description of the server-side API, which still works as written.
-
-## Co-op devices: "is someone relying on this right now, and who?"
-
-Every crank and pressure plate implements `ICoopSupport` and is listed in `CoopSupports.All` while its level is loaded.
-
-```csharp
-string DisplayName; Vector3 OperatePosition; float OperateRange;
-bool HeldByStanding;   // plate = stand on it, crank = explicit hold
-bool IsSupporting;     // its bridge is up right now
-void GetHolders(List<ulong> into);     // who is keeping it up
-void GetDependents(List<ulong> into);  // who would fall if it stopped now (nobody else is holding that bridge)
-bool ServerSetHeld(ulong client, bool held); // cranks: grab / let go for a possessed body
-```
-
-Helpers:
-* `CoopSupports.FindSabotageChances(aiClient, results)` returns supports where the AI's body is the **only** holder and someone else depends on it.
-* `CoopSupports.IsRelyingOnSomething(client, out support)`
-
-To sabotage: for a crank, call `ServerSetHeld(aiClient, false)`. For a plate, walk the body off it.
-To "act normal": walk to `OperatePosition` and hold (crank: `ServerSetHeld(aiClient, true)`; plate: stand inside `OperateRange`).
-Bridges flash for 0.3 s and then vanish over 0.35 s after the last holder lets go.
-
-Note: holding a crank is server state keyed by client id. The ghost owner's own hold/release requests are ignored while they're possessed, so the AI owns that decision.
+- **Plates:** holding one means standing on it. To let go, the AI walks off.
+- **Cranks:** the AI grabs and lets go through `PlayerGameplay.AISetCrankHold`. The host only accepts it for a possessed body or a bot. While a player is a ghost, their own grab and let-go requests are ignored, so the AI owns that decision.
+- Bridges flash for 0.3 s and then vanish over 0.35 s after the last holder lets go.
 
 ## Deaths and resets
 
-`Level1Course` detects lava/fall deaths on the server, then:
-* raises `PlayerDeaths.Died(clientId, cause, possessedBody)`
-* if `PlayerDeaths.OverrideRespawn` is set and returns true, it skips the default (respawn only that player at the team checkpoint).
+`Level1Course` notices lava and fall deaths on the host. There are no lives: a death starts the level over for the whole team (`ServerResetLevel`), and `TeamDirector.OnCourseTeamReset` is told who died. A possessed body that falls is only knocked out, and a bot that falls is put back on the floor.
 
-For "everyone resets when the AI kills a player": in `OverrideRespawn`, if the AI pushed this player recently, call `Level1Course.Instance.RespawnEveryone()` and `PossessionManager.Instance.EndPossession()`, then return true. Otherwise return false.
+Deaths are ignored for the first few seconds after a level loads, because players arrive still standing where they were in the last scene.
 
-Other useful members: `Level1Course.Instance.Finished` (stop scheduling possessions on the end screen), `CurrentCheckpoint`, `Respawn(clientId)`, `lavaSurfaceY`.
-Respawning teleports the body through `PlayerGameplay.TeleportOwnerRpc`, which runs on the body's owner. If the AI moves bodies with a different ownership model, that call will need to change.
+Other useful members: `Level1Course.Instance.Finished` (no possessions on the end screen), `CurrentCheckpoint`, `Respawn(clientId)`, `lavaSurfaceY`. Respawning moves the body through `PlayerGameplay.TeleportOwnerRpc`, which runs on the body's owner.
 
 ## Ghost puzzles
 
-`GhostPuzzleManager` (in Level 1) starts a puzzle whenever `PossessionManager` is Active and calls `EndPossession()` when it's solved.
-The random scheduler only needs to call `BeginPossession()`. Nothing else is required for puzzles.
+`GhostPuzzleManager` starts a puzzle whenever a possession is active. When it is solved it calls `PossessionManager.GhostTaskCompleted()`, which tells the team, raises the AI's difficulty and gives the body back.
 
-## Level geometry for NavMesh
+## Finding its way
 
-Walkable static boxes are under `Level 1 Course/Geometry` (marked static). Bridges (`CoopBridge`) and the two `MovingPlatform`s are dynamic.
-`Level1Course.devices` lists every device in order, and `bridges` says which devices drive which bridge.
+The AI does not use Unity's NavMesh. It builds its own map of each level (`PlatformGraph`), which knows about bridges that come and go and about moving platforms. `Level1Course.devices` lists every device in order, and `bridges` says which devices hold up which bridge.

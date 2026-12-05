@@ -4,13 +4,16 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
+// The face editor window: a grid to paint on, a colour palette, ready-made faces, and slots to save your own.
 public class FaceEditor : MonoBehaviour
 {
     public static bool IsOpen { get; private set; }
-    private void OnEnable() => IsOpen = true;
+    // Marks the editor as open and gives the window the game's menu look.
+    private void OnEnable() { IsOpen = true; FaceEditorSkin.Apply(gameObject); }
     private void OnDisable() => IsOpen = false;
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetOpenState() => IsOpen = false;
+    // What a click on a save slot does right now: load it, save into it, or delete it.
     private enum PresetMode
     {
         Normal,
@@ -18,6 +21,7 @@ public class FaceEditor : MonoBehaviour
         Delete
     }
 
+    // Which "are you sure?" question is on screen.
     private enum ConfirmationType
     {
         None,
@@ -65,12 +69,13 @@ public class FaceEditor : MonoBehaviour
 
     //Open and close
 
+    // Opens the editor for a face. Only your own face can be edited.
     public void OpenEditor(PixelFace face)
     {
         if (face == null)
             return;
 
-        if (!face.IsOwner)
+        if (!face.CanEdit)
             return;
 
         currentFace = face;
@@ -95,6 +100,7 @@ public class FaceEditor : MonoBehaviour
         UpdatePresetModeText();
     }
 
+    // Closes the editor and sends the finished face to the other players.
     public void CloseEditor()
     {
         if (currentFace != null)
@@ -113,6 +119,7 @@ public class FaceEditor : MonoBehaviour
 
     //Clear
 
+    // The "Clear" button: wipe the face blank.
     public void ClearCurrentFace()
     {
         if (currentFace == null)
@@ -123,6 +130,7 @@ public class FaceEditor : MonoBehaviour
 
     //Preset Setup
     
+    // Fills in the buttons for the ready-made faces.
     private void SetupPresetButtons()
     {
         if (currentFace == null)
@@ -146,6 +154,7 @@ public class FaceEditor : MonoBehaviour
         RefreshCustomPresetButtons();
     }
 
+    // Updates the buttons for your saved faces (after saving or deleting one).
     private void RefreshCustomPresetButtons()
     {
         if (currentFace == null)
@@ -169,6 +178,7 @@ public class FaceEditor : MonoBehaviour
 
     //Preset Clicks
 
+    // A ready-made face was clicked: put it on.
     public void BuiltInPresetClicked(int presetIndex)
     {
         if (currentFace == null)
@@ -195,6 +205,7 @@ public class FaceEditor : MonoBehaviour
         currentFace.ApplyPreset(presetIndex);
     }
 
+    // One of your save slots was clicked: load, save or delete, depending on the mode.
     public void CustomPresetClicked(int slotIndex)
     {
         if (currentFace == null)
@@ -218,6 +229,7 @@ public class FaceEditor : MonoBehaviour
 
     //Save Mode
 
+    // The "Save" button: the next slot you click gets the current face.
     public void EnterSavePresetMode()
     {
         if (currentFace == null)
@@ -232,6 +244,7 @@ public class FaceEditor : MonoBehaviour
         UpdatePresetModeText();
     }
 
+    // Saves into a slot. If something is already there, ask first.
     private void TrySaveCustomPreset(int slotIndex)
     {
         if (!FacePresetStorage.HasPreset(slotIndex))
@@ -255,6 +268,7 @@ public class FaceEditor : MonoBehaviour
         );
     }
 
+    // Writes the current face into a slot.
     private void SaveCurrentFaceToSlot(int slotIndex)
     {
         byte[] data =
@@ -270,6 +284,7 @@ public class FaceEditor : MonoBehaviour
 
     //Delete Mode
 
+    // The "Delete" button: the next slot you click is emptied.
     public void EnterDeletePresetMode()
     {
         if (currentFace == null)
@@ -284,6 +299,7 @@ public class FaceEditor : MonoBehaviour
         UpdatePresetModeText();
     }
 
+    // Deletes a slot, after asking.
     private void TryDeleteCustomPreset(int slotIndex)
     {
         if (!FacePresetStorage.HasPreset(slotIndex))
@@ -307,6 +323,7 @@ public class FaceEditor : MonoBehaviour
 
     //Custom Preset Loading
 
+    // Puts the face from a slot on.
     private void LoadCustomPreset(int slotIndex)
     {
         byte[] data =
@@ -324,6 +341,7 @@ public class FaceEditor : MonoBehaviour
 
     //Confirm
 
+    // "Yes" on the question box: do the save or delete that was waiting.
     public void ConfirmPendingAction()
     {
         if (pendingCustomSlot < 0)
@@ -355,6 +373,7 @@ public class FaceEditor : MonoBehaviour
         UpdatePresetModeText();
     }
 
+    // "No" on the question box: forget it.
     public void CancelPendingAction()
     {
         HideConfirmation();
@@ -364,6 +383,7 @@ public class FaceEditor : MonoBehaviour
         UpdatePresetModeText();
     }
 
+    // Shows the question box with a message.
     private void ShowConfirmation(string message)
     {
         if (confirmationText != null)
@@ -377,6 +397,7 @@ public class FaceEditor : MonoBehaviour
         }
     }
 
+    // Hides the question box.
     private void HideConfirmation()
     {
         confirmationType =
@@ -392,6 +413,7 @@ public class FaceEditor : MonoBehaviour
 
     //Mode Text
 
+    // Updates the line of text that says what clicking a slot will do.
     private void UpdatePresetModeText()
     {
         switch (presetMode)
@@ -414,6 +436,7 @@ public class FaceEditor : MonoBehaviour
         }
     }
 
+    // Sets that line of text.
     private void SetModeMessage(string message)
     {
         if (presetModeText != null)
@@ -424,6 +447,7 @@ public class FaceEditor : MonoBehaviour
 
     //Color Palette
 
+    // Creates one button for each colour in the palette.
     private void CreateColorPalette()
     {
         if (currentFace == null)
@@ -462,6 +486,7 @@ public class FaceEditor : MonoBehaviour
         paletteCreated = true;
     }
 
+    // Chooses the colour to paint with.
     public void SelectPaletteColor(
         int paletteIndex
     )
@@ -479,6 +504,7 @@ public class FaceEditor : MonoBehaviour
         UpdateSelectedColorVisual();
     }
 
+    // Marks the chosen colour's button.
     private void UpdateSelectedColorVisual()
     {
         for (int i = 0; i < colorButtons.Count; i++)
@@ -491,6 +517,7 @@ public class FaceEditor : MonoBehaviour
 
     //Drawing
     
+    // Paints the pixel under the mouse.
     public void DrawAtScreenPosition(
         PointerEventData eventData
     )

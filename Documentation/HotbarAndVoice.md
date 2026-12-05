@@ -6,7 +6,7 @@ Start Play Mode in `SampleScene`, then choose **Host**, **Join as Client**, or *
 
 | Control | Action |
 | --- | --- |
-| E | Pick up the cube under the crosshair, within 3.5 metres |
+| E | Pick up the cube under the crosshair, within 3.5 metres and not more than 1.9 m above your feet or 1.6 m below them |
 | G | Drop the selected cube on clear ground nearby; anyone can pick it up |
 | 1–5 | Select a hotbar slot |
 | Mouse wheel | Select previous/next slot, wrapping at the ends |

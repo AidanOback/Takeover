@@ -44,6 +44,7 @@ public sealed class TutorialPlate : SabotageHook
                Mathf.Abs(feet.y - b.max.y) < 0.6f;
     }
 
+    // Lights the plate up while somebody stands on it.
     private void Update()
     {
         if (plateRenderer == null) return;

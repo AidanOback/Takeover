@@ -1,5 +1,7 @@
 # Game flow, Level 1, items and ghost puzzles (Derek's part)
 
+> Since this was written: the Caldera is no longer in the line-up (the levels are Skyline, The Vault and The Foundry, see `LobbyAndLevels.md`), joining is by lobby name instead of IP, and the HUD and menus were rebuilt (`MenusAndNames.md`). Key fragments, weight stones and the ghost puzzles described here are used by the new levels.
+
 ## First-time setup (once, in the Unity Editor)
 
 1. Let Unity finish compiling the new scripts.
@@ -72,4 +74,4 @@ Use the host **P** key in Level 1 to test (until Aidan's random scheduler replac
 
 `Assets/Scripts/GameFlow` (title, session, end screen, UI helpers), `Assets/Scripts/Level` (course rules, devices, HUD),
 `Assets/Scripts/GhostPuzzles`, `Assets/Scripts/Items/PlayerGameplay.cs`, `Assets/Scripts/Polish` (sounds generated in code, lava, labels),
-`Assets/Scripts/Coop/CoopSupport.cs` (the shared AI hook, see [AIHook.md](AIHook.md)), `Assets/Editor/DerekContentBuilder.cs`.
+`Assets/Scripts/Coop/PlayerDeaths.cs` (why a player died; for how the AI uses the level see [AIHook.md](AIHook.md)), `Assets/Editor/DerekContentBuilder.cs`.

@@ -5,10 +5,14 @@ using UnityEngine.SceneManagement;
 
 // A level's game rules and shared state: co-op devices, the cube gate, team checkpoints, lava/fall deaths,
 // the finish pad and winning. There are no lives: a death starts the level over for the whole team.
-// Everything authoritative runs on the server.
+// The host decides everything that matters here; the other machines only show it.
+// The team is the people in the game plus any bots filling its empty places (Team, BotCrew). Bots stand on
+// plates and hold cranks like anyone else, but only people reach checkpoints and the finish, and a bot that
+// falls is put back on the floor instead of starting the level over.
 // It started as Level 1's and kept the name; every level scene has one (the level builders wire it up).
 public sealed class Level1Course : NetworkBehaviour
 {
+    // The level is either being played, won, or lost.
     public enum GameState : byte { Playing, Won, Lost }
     public static Level1Course Instance { get; private set; }
 
@@ -45,6 +49,10 @@ public sealed class Level1Course : NetworkBehaviour
     [Tooltip("With smallTeamHelp: seconds a device stays on per missing player after it is let go.")]
     public float lingerPerMissingPlayer = 6f;
 
+    [Header("The possessed body")]
+    [Tooltip("On: the AI never shoves anyone here. It costs the team time instead (lets go of plates, stands where it shouldn't, pulls a key back out).")]
+    public bool aiMischiefOnly;
+
     [Header("Atmosphere")]
     public Color fogColor = new Color(0.32f, 0.16f, 0.13f);
     public float fogStart = 45f, fogEnd = 190f;
@@ -59,10 +67,6 @@ public sealed class Level1Course : NetworkBehaviour
     public readonly NetworkVariable<float> FinishSeconds = new NetworkVariable<float>(0);
     public readonly NetworkVariable<GameState> State = new NetworkVariable<GameState>(GameState.Playing);
     public readonly NetworkVariable<byte> PlayerCount = new NetworkVariable<byte>(1);
-    // Random puzzles (sequence locks) are generated from this, so every machine shows the same one.
-    public readonly NetworkVariable<int> PuzzleSeed = new NetworkVariable<int>(0);
-    // Four bits of extra state for each of the first 16 devices (a sequence lock's progress).
-    public readonly NetworkVariable<ulong> DeviceStates = new NetworkVariable<ulong>(0);
 
     public bool Finished => IsSpawned && State.Value != GameState.Playing;
     public bool GateOpen => GroupOpen(0);
@@ -79,6 +83,7 @@ public sealed class Level1Course : NetworkBehaviour
         }
         return any;
     }
+    // Counts how many sockets of one group are filled. `total` is how many sockets the group has.
     public int FilledInGroup(int group, out int total)
     {
         int filled = 0; total = 0;
@@ -95,13 +100,14 @@ public sealed class Level1Course : NetworkBehaviour
         (float)(NetworkManager.ServerTime.Time - StartTime.Value);
 
     private readonly List<KeyValuePair<ulong, Vector3>> bodies = new List<KeyValuePair<ulong, Vector3>>();
+    private readonly List<NetworkObject> members = new List<NetworkObject>();
     private readonly Dictionary<ulong, float> deathCooldown = new Dictionary<ulong, float>();
     // A body's feet are about 1.08 m under its centre (the controller's skin keeps it 8 cm off the surface),
     // so a body standing on the lava has its feet this close to it.
     private const float LavaTouch = 0.3f;
     private float gateProgress, vaultProgress;
     private Vector3 gateClosed, vaultClosed;
-    private float nextFragmentCheck;
+    private float nextFragmentCheck, quietFragmentReturnUntil;
     private bool restarting;
     private float graceUntil;
     // Server: the pickups the level started with, so a reset can put back the ones that were taken.
@@ -109,6 +115,7 @@ public sealed class Level1Course : NetworkBehaviour
     // Server: where this run's weight stones began, for the same reason.
     private readonly List<Pose> stoneStarts = new List<Pose>();
 
+    // Sets this as the current level and makes sure no list is missing.
     private void Awake()
     {
         Instance = this;
@@ -126,6 +133,7 @@ public sealed class Level1Course : NetworkBehaviour
         if (stoneSpawnPoints == null) stoneSpawnPoints = new Transform[0];
     }
 
+    // Runs when the level appears on the network. The host sets up the player count, stones and timers here.
     public override void OnNetworkSpawn()
     {
         Instance = this;
@@ -134,7 +142,6 @@ public sealed class Level1Course : NetworkBehaviour
         if (IsServer)
         {
             PlayerCount.Value = (byte)Mathf.Clamp(NetworkManager.ConnectedClientsIds.Count, 1, 255);
-            PuzzleSeed.Value = Random.Range(1, int.MaxValue);
             StartTime.Value = NetworkManager.ServerTime.Time;
             // Players arrive still standing where they were in the last scene (the tutorial is below the lava's
             // height) and move to their spawn points a moment later. Nothing counts until every player has
@@ -158,9 +165,11 @@ public sealed class Level1Course : NetworkBehaviour
         ApplyLevelAtmosphere();
     }
 
+    // Once everyone has loaded the level, give them a short moment before deaths count.
     private void OnEveryoneLoaded(string sceneName, LoadSceneMode mode, List<ulong> completed, List<ulong> timedOut) =>
         graceUntil = Time.time + 1.5f;
 
+    // Runs when the level leaves the network: stop listening to changes.
     public override void OnNetworkDespawn()
     {
         State.OnValueChanged -= OnStateChanged;
@@ -168,6 +177,7 @@ public sealed class Level1Course : NetworkBehaviour
         if (NetworkManager != null && NetworkManager.SceneManager != null) NetworkManager.SceneManager.OnLoadEventCompleted -= OnEveryoneLoaded;
     }
 
+    // Clears the "current level" pointer when this level is destroyed.
     public override void OnDestroy()
     {
         if (Instance == this) Instance = null;
@@ -177,21 +187,10 @@ public sealed class Level1Course : NetworkBehaviour
     public bool IsDeviceActive(int index) => IsSpawned && index >= 0 && index < 32 && (ActiveDevices.Value & (1u << index)) != 0;
     public bool IsSocketFilled(int index) => IsSpawned && (SocketsFilled.Value & (1 << index)) != 0;
     public bool HasStone(int deviceIndex) => IsSpawned && deviceIndex >= 0 && deviceIndex < 32 && (StonesOnPlates.Value & (1u << deviceIndex)) != 0;
-
-    public int StateOf(int deviceIndex) =>
-        IsSpawned && deviceIndex >= 0 && deviceIndex < 16 ? (int)((DeviceStates.Value >> (deviceIndex * 4)) & 0xFul) : 0;
-
-    public void ServerSetState(int deviceIndex, int value)
-    {
-        if (!IsServer || deviceIndex < 0 || deviceIndex >= 16) return;
-        ulong cleared = DeviceStates.Value & ~(0xFul << (deviceIndex * 4));
-        ulong next = cleared | ((ulong)Mathf.Clamp(value, 0, 15) << (deviceIndex * 4));
-        if (next != DeviceStates.Value) DeviceStates.Value = next;
-    }
-
     // Every player body on this machine (possessed ones included), refreshed once a frame.
     private static readonly List<Transform> bodyTransforms = new List<Transform>();
     private static int bodiesFrame = -1;
+    // Every player body in the level. The list is rebuilt once per frame at most.
     public static List<Transform> Bodies()
     {
         if (Time.frameCount != bodiesFrame)
@@ -204,11 +203,11 @@ public sealed class Level1Course : NetworkBehaviour
         return bodyTransforms;
     }
 
+    // Host: the body of that player or bot (see Team.IdOf).
     public static Transform BodyOf(ulong clientId)
     {
         var manager = NetworkManager.Singleton;
-        if (manager == null || !manager.IsServer || !manager.ConnectedClients.TryGetValue(clientId, out var client) || client.PlayerObject == null) return null;
-        return client.PlayerObject.transform;
+        return manager != null && manager.IsServer ? Team.BodyOf(clientId) : null;
     }
 
     public Checkpoint CurrentCheckpoint => checkpoints[Mathf.Clamp(TeamCheckpoint.Value, 0, checkpoints.Length - 1)];
@@ -258,8 +257,8 @@ public sealed class Level1Course : NetworkBehaviour
     private void ServerUpdate()
     {
         bodies.Clear();
-        foreach (var client in NetworkManager.ConnectedClientsList)
-            if (client.PlayerObject != null) bodies.Add(new KeyValuePair<ulong, Vector3>(client.ClientId, client.PlayerObject.transform.position));
+        Team.ServerMembers(members);
+        foreach (var member in members) bodies.Add(new KeyValuePair<ulong, Vector3>(Team.IdOf(member), member.transform.position));
 
         if (State.Value != GameState.Playing) return;
         byte count = (byte)Mathf.Clamp(bodies.Count, 1, 255);
@@ -269,12 +268,16 @@ public sealed class Level1Course : NetworkBehaviour
         // Nothing they touch from there counts: no deaths, checkpoints, plates or finish.
         if (Time.time < graceUntil) return;
 
+        // Fill the empty places with bots, or take bots out again as people join (Esc > Levels switches it off).
+        BotCrew.ServerTick(this);
+        BotPlanner.ServerTick(this);
+
         foreach (var body in bodies)
         {
             Vector3 p = body.Value;
             if (deathCooldown.TryGetValue(body.Key, out float until) && Time.time < until) continue;
             if (p.y - 1f < lavaSurfaceY + LavaTouch) { ServerKill(body.Key, p.y < voidY ? PlayerDeaths.Cause.Fall : PlayerDeaths.Cause.Lava); continue; }
-            if (GameplayInput.IsGhost(body.Key)) continue;
+            if (GameplayInput.IsGhost(body.Key) || Team.IsBot(body.Key)) continue;
             for (int i = TeamCheckpoint.Value + 1; i < checkpoints.Length; i++)
                 if (checkpoints[i] != null && checkpoints[i].Contains(p)) { TeamCheckpoint.Value = i; break; }
         }
@@ -293,31 +296,26 @@ public sealed class Level1Course : NetworkBehaviour
         if (finishArea != null && bodies.Count > 0 && (PossessionManager.Instance == null ||
             PossessionManager.Instance.Phase.Value == PossessionManager.PossessionPhase.None))
         {
-            bool everyone = true;
-            foreach (var body in bodies) if (!finishArea.bounds.Contains(body.Value)) { everyone = false; break; }
-            if (everyone) EndGame(GameState.Won);
-        }
-    }
-
-    // Players standing on bridges that would come down if `device` stopped right now.
-    public void ServerDependentsOf(CoopDevice device, List<ulong> into)
-    {
-        if (!IsServer) return;
-        foreach (var bridge in bridges)
-        {
-            if (bridge == null || !bridge.IsUp || !bridge.DrivenBy(device) || !IsDeviceActive(device.index)) continue;
-            if (bridge.UpWithout(device)) continue;
+            // Every person has to be on the pad. Bots don't.
+            bool everyone = true, anyone = false;
             foreach (var body in bodies)
-                if (bridge.Contains(body.Value) && !into.Contains(body.Key)) into.Add(body.Key);
+            {
+                if (Team.IsBot(body.Key)) continue;
+                anyone = true;
+                if (!finishArea.bounds.Contains(body.Value)) { everyone = false; break; }
+            }
+            if (everyone && anyone) EndGame(GameState.Won);
         }
     }
 
+    // Server: a player starts or stops holding a crank.
     public void ServerSetCrankHold(ulong clientId, int deviceIndex, bool hold)
     {
         if (!IsServer || State.Value != GameState.Playing || deviceIndex < 0 || deviceIndex >= devices.Length) return;
         if (devices[deviceIndex] is CoopCrank crank) crank.ServerSetHeld(clientId, hold);
     }
 
+    // Server: a player tries to put the item they hold into a socket. Works only for the right item, from close by.
     public bool ServerTryInsertCube(ulong clientId, int socketIndex, HotbarInventory inventory)
     {
         if (!IsServer || State.Value != GameState.Playing || socketIndex < 0 || socketIndex >= sockets.Length || IsSocketFilled(socketIndex)) return false;
@@ -342,6 +340,7 @@ public sealed class Level1Course : NetworkBehaviour
                 stoneStarts.Add(new Pose(spot.position, Quaternion.Euler(0, Random.Range(0f, 360f), 0)));
     }
 
+    // Server: puts the weight stones in their starting spots.
     private void SpawnWeightStones()
     {
         if (weightStonePrefab == null) return;
@@ -352,6 +351,7 @@ public sealed class Level1Course : NetworkBehaviour
         }
     }
 
+    // Server: a player puts the weight stone from their hand onto a plate.
     public bool ServerPlaceStone(ulong clientId, int deviceIndex, HotbarInventory inventory)
     {
         if (!IsServer || State.Value != GameState.Playing || deviceIndex < 0 || deviceIndex >= devices.Length || deviceIndex >= 32) return false;
@@ -363,6 +363,7 @@ public sealed class Level1Course : NetworkBehaviour
         return true;
     }
 
+    // Server: a player picks the weight stone back up off a plate.
     public bool ServerTakeStone(ulong clientId, int deviceIndex, HotbarInventory inventory)
     {
         if (!IsServer || State.Value != GameState.Playing || !HasStone(deviceIndex)) return false;
@@ -371,6 +372,26 @@ public sealed class Level1Course : NetworkBehaviour
         if (body == null || inventory == null || !plate.InStoneRange(body.position)) return false;
         if (!inventory.TryAddOnServer(HotbarItems.WeightStone)) return false;
         StonesOnPlates.Value &= ~(1u << deviceIndex);
+        return true;
+    }
+
+    // The possessed body takes a key back out of the vault door (its AI asks through PlayerGameplay).
+    public bool ServerPullKey(ulong clientId, int socketIndex, HotbarInventory inventory = null)
+    {
+        if (!IsServer || State.Value != GameState.Playing || socketIndex < 0 || socketIndex >= sockets.Length || !IsSocketFilled(socketIndex)) return false;
+        var socket = sockets[socketIndex];
+        var body = BodyOf(clientId);
+        if (socket == null || socket.group != 1 || body == null || !GameplayInput.IsGhost(clientId) || VaultOpen) return false;
+        if (Vector3.Distance(body.position, socket.transform.position) > CubeSocket.UseRange + 2f) return false;
+        SocketsFilled.Value = (byte)(SocketsFilled.Value & ~(1 << socketIndex));
+        ToastRpc(HotbarItems.Name(socket.requiredItem) + " was taken out of the door", 1);
+        // It goes into the body's pockets: the team gets it back by freeing the player. With no room there,
+        // it goes back to where it was found.
+        if (inventory == null || !inventory.TryAddOnServer(socket.requiredItem))
+        {
+            quietFragmentReturnUntil = Time.time + 2f;
+            nextFragmentCheck = Time.time;
+        }
         return true;
     }
 
@@ -387,17 +408,19 @@ public sealed class Level1Course : NetworkBehaviour
             if (FragmentAccountedFor(item)) continue;
             var fragment = Instantiate(prefab, keyFragmentHomes[k].position, Quaternion.identity);
             fragment.NetworkObject.Spawn(true);
-            ToastRpc(HotbarItems.Name(item) + " returned to where it was found", 1);
+            if (Time.time >= quietFragmentReturnUntil) ToastRpc(HotbarItems.Name(item) + " returned to where it was found", 1);
         }
     }
 
+    // Is this key fragment either in its socket or in somebody's hotbar? If not, it is lost and must come back.
     private bool FragmentAccountedFor(byte item)
     {
         for (int i = 0; i < sockets.Length; i++)
             if (sockets[i] != null && sockets[i].requiredItem == item && IsSocketFilled(i)) return true;
-        foreach (var client in NetworkManager.ConnectedClientsList)
+        Team.ServerMembers(members);
+        foreach (var member in members)
         {
-            var inventory = client.PlayerObject != null ? client.PlayerObject.GetComponent<HotbarInventory>() : null;
+            var inventory = member.GetComponent<HotbarInventory>();
             if (inventory == null || inventory.Slots == null) continue;
             foreach (byte slot in inventory.Slots) if (slot == item) return true;
         }
@@ -413,8 +436,9 @@ public sealed class Level1Course : NetworkBehaviour
         var body = BodyOf(clientId);
         if (body == null) return;
         // A possessed body never dies: the AI must not lose a round by its own mistake. It is put back on the
-        // last solid floor it stood on (or the checkpoint, if it has none yet).
-        if (GameplayInput.IsGhost(clientId))
+        // last solid floor it stood on (or the checkpoint, if it has none yet). The same goes for a bot.
+        bool possessed = GameplayInput.IsGhost(clientId);
+        if (possessed || Team.IsBot(clientId))
         {
             deathCooldown[clientId] = Time.time + 1.5f;
             foreach (var device in devices) if (device != null) device.ServerForget(clientId);
@@ -422,16 +446,23 @@ public sealed class Level1Course : NetworkBehaviour
             var gameplay = body.GetComponent<PlayerGameplay>();
             if (gameplay != null && checkpoint != null && checkpoint.spawn != null)
                 gameplay.RescueOwnerRpc(checkpoint.SpawnFor(SlotOf(clientId)), checkpoint.spawn.rotation);
+            // The team knocked it off: that frees its player, who gets the body back where it was put down.
+            bool knocked = TeamDirector.KnockedOffByTeam(clientId);
+            if (possessed && knocked && PossessionManager.Instance != null)
+            {
+                DeathFxRpc(body.position, ulong.MaxValue, (byte)cause);
+                PossessionManager.Instance.PossessedBodyKnockedOut(clientId);
+            }
+            else if (!possessed) DeathFxRpc(body.position, ulong.MaxValue, (byte)cause);
             return;
         }
         Deaths.Value++;
         DeathFxRpc(body.position, clientId, (byte)cause);
-        PlayerDeaths.RaiseDied(clientId, cause, false);
         ServerResetLevel();
         TeamDirector.OnCourseTeamReset(clientId);
     }
 
-    // Someone died: the level starts over. Everybody goes back to the start with empty hands, every lock,
+    // Someone died: the level starts over. Everybody goes back to the start with empty hands, every
     // socket, gate and vault is as it was, every pickup (cubes, feathers, key fragments, weight stones) is back
     // where it began, and the clock restarts.
     // Only the count of deaths carries on.
@@ -440,7 +471,6 @@ public sealed class Level1Course : NetworkBehaviour
         if (!IsServer) return;
         foreach (var device in devices) if (device != null) device.ServerReset();
         ActiveDevices.Value = 0;
-        DeviceStates.Value = 0;
         SocketsFilled.Value = 0;
         StonesOnPlates.Value = 0;
         TeamCheckpoint.Value = 0;
@@ -453,26 +483,39 @@ public sealed class Level1Course : NetworkBehaviour
         SpawnWeightStones();
         StartTime.Value = NetworkManager.ServerTime.Time;
         RespawnEveryone();
+        BotCrew.ServerResetOrders();
     }
 
+    // Host: that body has left the game (a bot taken out because a person joined).
+    public void ServerForgetBody(ulong id)
+    {
+        foreach (var device in devices) if (device != null) device.ServerForget(id);
+        deathCooldown.Remove(id);
+    }
+
+    // Server: takes every item out of every player's hotbar (used when the level starts over).
     private void ServerEmptyHotbars()
     {
-        foreach (var client in NetworkManager.ConnectedClientsList)
+        Team.ServerMembers(members);
+        foreach (var member in members)
         {
-            var inventory = client.PlayerObject != null ? client.PlayerObject.GetComponent<HotbarInventory>() : null;
+            var inventory = member.GetComponent<HotbarInventory>();
             if (inventory == null || inventory.Slots == null) continue;
             for (int i = 0; i < inventory.Slots.Count; i++)
                 if (inventory.Slots[i] != HotbarItems.Empty) inventory.Slots[i] = HotbarItems.Empty;
         }
     }
 
+    // Which place in the team this player has (0 = first). Used to spread players out at a spawn point.
     private int SlotOf(ulong clientId)
     {
-        int slot = 0;
-        foreach (var id in NetworkManager.ConnectedClientsIds) { if (id == clientId) break; slot++; }
-        return slot;
+        Team.ServerMembers(members);
+        for (int slot = 0; slot < members.Count; slot++)
+            if (Team.IdOf(members[slot]) == clientId) return slot;
+        return members.Count;
     }
 
+    // Server: puts one player back at the team's checkpoint.
     public void Respawn(ulong clientId)
     {
         if (!IsServer) return;
@@ -489,35 +532,41 @@ public sealed class Level1Course : NetworkBehaviour
     public void RespawnEveryone()
     {
         if (!IsServer) return;
-        foreach (var id in NetworkManager.ConnectedClientsIds) Respawn(id);
+        Team.ServerMembers(members);
+        var ids = new List<ulong>(members.Count);
+        foreach (var member in members) ids.Add(Team.IdOf(member));
+        foreach (ulong id in ids) Respawn(id);
     }
 
+    // Everyone: shows the burn effect and plays the sound where somebody died.
     [Rpc(SendTo.ClientsAndHost)]
     private void DeathFxRpc(Vector3 position, ulong clientId, byte cause)
     {
         RuntimeArt.Burst(position + Vector3.down * 0.8f, new Color(1f, 0.45f, 0.1f), 50, 6f, 0.35f, 1.2f, 0.6f);
         RuntimeArt.Burst(position, new Color(0.15f, 0.12f, 0.12f), 25, 2.5f, 0.6f, 1.8f, -0.15f);
         Sfx.Play(Sfx.Id.Sizzle, position, 1f);
-        var hud = LevelHUD.Instance;
-        if (hud == null) return;
+        if (clientId == ulong.MaxValue) return;      // the possessed body was knocked off: nobody died
         bool me = NetworkManager.LocalClientId == clientId;
-        hud.Flash(new Color(1f, 0.25f, 0.05f, me ? 0.75f : 0.4f));
-        hud.Toast(me ? "You fell" : NameOf(clientId) + " fell", 1);
+        GameHud.Flash(new Color(1f, 0.25f, 0.05f, me ? 0.75f : 0.4f));
+        GameHud.Toast(me ? "You fell" : NameOf(clientId) + " fell", 1);
     }
 
+    // Everyone: shows a short message on screen.
     [Rpc(SendTo.ClientsAndHost)]
     public void ToastRpc(string text, byte style)
     {
-        if (LevelHUD.Instance != null) LevelHUD.Instance.Toast(text, style);
+        GameHud.Toast(text, style);
     }
 
+    // The name to show for a player.
     public static string NameOf(ulong clientId)
     {
         foreach (var plate in FindObjectsByType<PlayerNameplate>())
-            if (plate.OwnerClientId == clientId) return plate.DisplayName;
-        return "Player " + (clientId + 1);
+            if (plate.IsSpawned && Team.IdOf(plate) == clientId) return plate.DisplayName;
+        return Team.IsBot(clientId) ? "A bot" : "Player " + (clientId + 1);
     }
 
+    // Plays a chime when the team reaches a new checkpoint.
     private void OnCheckpointChanged(int previous, int current)
     {
         if (current <= previous || current >= checkpoints.Length) return;
@@ -536,6 +585,7 @@ public sealed class Level1Course : NetworkBehaviour
             PossessionManager.Instance.EndPossession();
     }
 
+    // When the level is won or lost, show the end screen.
     private void OnStateChanged(GameState previous, GameState current)
     {
         if (current == GameState.Playing) return;
@@ -555,6 +605,7 @@ public sealed class Level1Course : NetworkBehaviour
         if (status != SceneEventProgressStatus.Started) { restarting = false; Debug.LogError("Could not load " + sceneName + ": " + status); }
     }
 
+    // Sets this level's fog and light colours.
     private void ApplyLevelAtmosphere()
     {
         RenderSettings.fog = true;

@@ -6,10 +6,12 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 
+// Runs the possession: picks who the AI takes over, counts down, and ends it when the ghost finishes its task.
 public class PossessionManager : NetworkBehaviour
 {
     public static PossessionManager Instance;
 
+    // The stages of a possession.
     public enum PossessionPhase : byte
     {
         None,
@@ -44,6 +46,8 @@ public class PossessionManager : NetworkBehaviour
     [SerializeField] private float maxSecondsBetween = 80f;
     [Tooltip("A possession that nobody ends is over after this long (the team survived it).")]
     [SerializeField] private float maxPossessionSeconds = 75f;
+    [Tooltip("A possessed bot has no ghost to free it, so its possession is shorter.")]
+    [SerializeField] private float maxBotPossessionSeconds = 40f;
     [Tooltip("No new possession for this long after the team resets.")]
     [SerializeField] private float graceAfterReset = 20f;
     [Tooltip("A possession waits up to this long for everyone to be standing on solid floor, so the freeze can't catch someone mid-jump or on a bridge.")]
@@ -61,18 +65,21 @@ public class PossessionManager : NetworkBehaviour
     private float activeSince;
     private ulong lastPossessed = ulong.MaxValue;
     private float handBackAt = -1f;     // > 0 while a finished possession waits for the body to land
+    private float handBackNotBefore;    // a body that was just knocked off gets a moment to be put back on the floor
+    private readonly List<NetworkObject> members = new List<NetworkObject>();
 
     public float CountdownRemaining =>
         NetworkManager == null ? 0f : (float)(CountdownEndsAt.Value - NetworkManager.ServerTime.Time);
-    public float SecondsUntilNextPossession => Mathf.Max(0, nextPossessionAt - Time.time);
     public static bool InTutorial => TutorialCourse.Instance != null;
     public static bool InLobby => LobbyRoom.Instance != null;
 
+    // Sets this as the possession manager.
     private void Awake()
     {
         Instance = this;
     }
 
+    // Runs when the manager appears on the network. It stays alive through level changes.
     public override void OnNetworkSpawn()
     {
         NetworkObject.DestroyWithScene = false;
@@ -86,6 +93,7 @@ public class PossessionManager : NetworkBehaviour
         }
     }
 
+    // Stops listening when the manager leaves the network.
     public override void OnNetworkDespawn()
     {
         Phase.OnValueChanged -= AnnouncePhase;
@@ -99,17 +107,20 @@ public class PossessionManager : NetworkBehaviour
         possessionRunning = false;
     }
 
+    // Clears the "current manager" pointer when this is destroyed.
     public override void OnDestroy()
     {
         if (Instance == this) Instance = null;
         base.OnDestroy();
     }
 
+    // The possessed player left the game: end the possession.
     private void OnClientLeft(ulong client)
     {
         if (IsServer && PossessedClientId.Value == client) EndPossession();
     }
 
+    // A new level loaded: end any possession and wait a while before the first one.
     private void OnLevelLoaded(string sceneName, LoadSceneMode mode, List<ulong> completed, List<ulong> timedOut)
     {
         if (!IsServer) return;
@@ -123,6 +134,7 @@ public class PossessionManager : NetworkBehaviour
 
     private void ScheduleNext(float seconds) => nextPossessionAt = Time.time + seconds;
 
+    // A ghost says it finished its task. The host checks it, then gives the body back.
     [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
     public void FinishGhostTaskRpc(RpcParams rpcParams = default)
     {
@@ -145,6 +157,17 @@ public class PossessionManager : NetworkBehaviour
         handBackAt = Time.time;
     }
 
+    // Server: the team shoved the possessed body off the level. It is put back on the last safe floor it stood on
+    // (the level does that) and its player gets it back there, free.
+    public void PossessedBodyKnockedOut(ulong client)
+    {
+        if (!IsServer || Phase.Value != PossessionPhase.Active || PossessedClientId.Value != client || handBackAt > 0f) return;
+        AnnounceRpc(TeamDirector.NameOf(client) + " was knocked free", 3.5f, 0);
+        ChangeAggression(aggressionAfterSurvival);
+        handBackAt = Time.time;
+        handBackNotBefore = Time.time + 0.7f;
+    }
+
     // Server: this body is standing on floor that will still be there in a few seconds
     // (not in the air, not on a bridge that someone could drop).
     public static bool OnSolidFloor(Vector3 body)
@@ -158,21 +181,25 @@ public class PossessionManager : NetworkBehaviour
         return true;
     }
 
+    // Is every player standing on proper floor (not falling, not on a moving platform)?
     private bool EveryoneOnSolidFloor()
     {
-        foreach (var client in NetworkManager.ConnectedClientsList)
-            if (client.PlayerObject != null && !OnSolidFloor(client.PlayerObject.transform.position)) return false;
+        Team.ServerMembers(members);
+        foreach (var member in members)
+            if (!OnSolidFloor(member.transform.position)) return false;
         return true;
     }
 
+    // Is the possessed body standing on proper floor?
     private bool PossessedBodyOnSolidFloor()
     {
-        return !NetworkManager.ConnectedClients.TryGetValue(PossessedClientId.Value, out var client) || client.PlayerObject == null ||
-            OnSolidFloor(client.PlayerObject.transform.position);
+        var body = Team.BodyOf(PossessedClientId.Value);
+        return body == null || OnSolidFloor(body.position);
     }
 
     private bool showingGhostObjective;
 
+    // Every frame: the host decides when the next possession starts and when the current one may end.
     private void Update()
     {
         UpdateGhostObjective();
@@ -185,7 +212,8 @@ public class PossessionManager : NetworkBehaviour
                 NetworkManager.ConnectedClientsIds.Count > 0 &&
                 (Time.time >= nextPossessionAt + waitForSolidFloor || EveryoneOnSolidFloor()))
                 BeginPossession(PickVictim());
-            if (Phase.Value == PossessionPhase.Active && handBackAt < 0f && Time.time - activeSince > maxPossessionSeconds)
+            if (Phase.Value == PossessionPhase.Active && handBackAt < 0f &&
+                Time.time - activeSince > (Team.IsBot(PossessedClientId.Value) ? maxBotPossessionSeconds : maxPossessionSeconds))
             {
                 AnnounceRpc("The possession wore off", 3f, 0);
                 ChangeAggression(aggressionAfterSurvival);
@@ -193,7 +221,8 @@ public class PossessionManager : NetworkBehaviour
             }
         }
         // A finished possession hands the body back once the AI has it standing somewhere safe.
-        if (handBackAt > 0f && (Phase.Value != PossessionPhase.Active || Time.time - handBackAt > handBackWithin || PossessedBodyOnSolidFloor()))
+        if (handBackAt > 0f && Time.time >= handBackNotBefore &&
+            (Phase.Value != PossessionPhase.Active || Time.time - handBackAt > handBackWithin || PossessedBodyOnSolidFloor()))
             EndPossession();
 
         // Host test keys: P starts a possession, O ends it.
@@ -204,14 +233,34 @@ public class PossessionManager : NetworkBehaviour
             EndPossession();
     }
 
-    // Anyone but last round's victim, when there is a choice.
+    // Anyone but last round's victim, when there is a choice. Bots that fill a level's empty places can be
+    // possessed too (so "who is it?" stays a question in a small team), but a person is twice as likely.
     private ulong PickVictim()
     {
-        var ids = new List<ulong>(NetworkManager.ConnectedClientsIds);
+        var ids = TeamIds();
+        if (ids.Count == 0) return ulong.MaxValue;
         if (ids.Count > 1) ids.Remove(lastPossessed);
-        return ids[Random.Range(0, ids.Count)];
+        int total = 0;
+        foreach (ulong id in ids) total += Team.IsBot(id) ? 1 : 2;
+        int roll = Random.Range(0, total);
+        foreach (ulong id in ids)
+        {
+            roll -= Team.IsBot(id) ? 1 : 2;
+            if (roll < 0) return id;
+        }
+        return ids[0];
     }
 
+    // The ids of everyone on the team.
+    private List<ulong> TeamIds()
+    {
+        Team.ServerMembers(members);
+        var ids = new List<ulong>(members.Count);
+        foreach (var member in members) ids.Add(Team.IdOf(member));
+        return ids;
+    }
+
+    // Host: start a possession. A player can be asked for; otherwise one is picked.
     public bool BeginPossession(ulong preferredClient = ulong.MaxValue)
     {
         if (!IsServer || !IsSpawned || possessionRunning || Phase.Value != PossessionPhase.None) return false;
@@ -219,6 +268,7 @@ public class PossessionManager : NetworkBehaviour
         return true;
     }
 
+    // The start of a possession, step by step: pick a player, count down, hand the body to the AI.
     private IEnumerator StartPossessionRoutine(ulong preferredClient)
     {
         possessionRunning = true;
@@ -234,13 +284,8 @@ public class PossessionManager : NetworkBehaviour
         yield return new WaitForSeconds(countdownLength);
         countdown = null;
 
-        // Pick a random connected player.
-        List<ulong> playerIds = new List<ulong>();
-
-        foreach (ulong clientId in NetworkManager.Singleton.ConnectedClientsIds)
-        {
-            playerIds.Add(clientId);
-        }
+        // Pick someone on the team (the one that was asked for, if they are still here).
+        List<ulong> playerIds = TeamIds();
 
         if (playerIds.Count == 0)
         {
@@ -248,9 +293,7 @@ public class PossessionManager : NetworkBehaviour
             yield break;
         }
 
-        int randomIndex = Random.Range(0, playerIds.Count);
-
-        PossessedClientId.Value = playerIds.Contains(preferredClient) ? preferredClient : playerIds[randomIndex];
+        PossessedClientId.Value = playerIds.Contains(preferredClient) ? preferredClient : PickVictim();
         lastPossessed = PossessedClientId.Value;
         activeSince = Time.time;
 
@@ -259,6 +302,7 @@ public class PossessionManager : NetworkBehaviour
         Phase.Value = PossessionPhase.Active;
     }
 
+    // Host: end the possession and give the body back.
     public void EndPossession()
     {
         if (!IsServer)
@@ -290,6 +334,7 @@ public class PossessionManager : NetworkBehaviour
     public static string LevelGhostObjective =
         "YOU ARE POSSESSED\nPress F to break free";
 
+    // Tells a ghost what to do to get its body back.
     private void UpdateGhostObjective()
     {
         // The tutorial and Derek's ghost puzzles show their own instructions.
@@ -313,6 +358,7 @@ public class PossessionManager : NetworkBehaviour
         GameMessageHUD.Show(text.ToString(), seconds, style);
     }
 
+    // Shows everyone a message when a possession starts or ends.
     private void AnnouncePhase(PossessionPhase previous, PossessionPhase current)
     {
         if (InTutorial || NetworkManager == null) return;

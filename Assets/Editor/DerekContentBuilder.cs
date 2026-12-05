@@ -28,6 +28,7 @@ public static class DerekContentBuilder
 
     private static Material stone, deckStone, skyStone, basalt, gold, lava, plank, warning, gateMat, finish, mover, pedestal, cyan, dark;
 
+    // Menu item: builds everything (title screen, level and the assets they need).
     [MenuItem("Takeover/Derek/Build everything (title + Level 1)", priority = 0)]
     public static void BuildEverything()
     {
@@ -40,6 +41,7 @@ public static class DerekContentBuilder
         EditorUtility.DisplayDialog("Takeover", "Built the Title scene and Level 1.\n\nTo play: open Title and press Play, then Host.", "OK");
     }
 
+    // Menu item: rebuilds only the level.
     [MenuItem("Takeover/Derek/Rebuild Level 1 only", priority = 1)]
     public static void RebuildLevel1()
     {
@@ -50,6 +52,7 @@ public static class DerekContentBuilder
         AssetDatabase.SaveAssets();
     }
 
+    // Menu item: rebuilds only the title screen.
     [MenuItem("Takeover/Derek/Rebuild title scene only", priority = 2)]
     public static void RebuildTitle()
     {
@@ -60,6 +63,7 @@ public static class DerekContentBuilder
         AssetDatabase.SaveAssets();
     }
 
+    // Checks it is safe to build: not in Play Mode, and open scenes are saved.
     private static bool Ready()
     {
         if (Application.isPlaying) { EditorUtility.DisplayDialog("Takeover", "Stop Play Mode first.", "OK"); return false; }
@@ -141,18 +145,21 @@ public static class DerekContentBuilder
         RegisterNetworkPrefab(prefab);
     }
 
+    // Adds a prefab to the list of things that can be spawned over the network.
     private static void RegisterNetworkPrefab(GameObject prefab)
     {
         var list = AssetDatabase.LoadAssetAtPath<NetworkPrefabsList>("Assets/DefaultNetworkPrefabs.asset");
         if (list != null && !list.Contains(prefab)) { list.Add(new NetworkPrefab { Prefab = prefab }); EditorUtility.SetDirty(list); }
     }
 
+    // Loads an item prefab.
     private static CubePickup PickupPrefab(string path)
     {
         var go = AssetDatabase.LoadAssetAtPath<GameObject>(path);
         return go != null ? go.GetComponent<CubePickup>() : null;
     }
 
+    // Makes a material of one colour, or loads the one made earlier.
     private static Material Mat(string name, Color color, float emission = 0, float smooth = 0.15f)
     {
         string path = MatFolder + "/" + name + ".mat";
@@ -175,6 +182,7 @@ public static class DerekContentBuilder
         return mat;
     }
 
+    // Makes one of the materials the game creates copies of while running.
     private static Material RuntimeMaterial(string name, string shaderName, bool emissive)
     {
         string path = ResFolder + "/" + name + ".mat";
@@ -188,6 +196,7 @@ public static class DerekContentBuilder
         return mat;
     }
 
+    // Sets a material up as a see-through particle.
     private static void MakeParticleTransparent(Material mat, Texture2D texture)
     {
         mat.SetFloat("_Surface", 1);
@@ -202,6 +211,7 @@ public static class DerekContentBuilder
         EditorUtility.SetDirty(mat);
     }
 
+    // Paints a soft round dot texture for particles.
     private static Texture2D SoftDotTexture()
     {
         string path = ResFolder + "/SoftDot.png";
@@ -228,6 +238,7 @@ public static class DerekContentBuilder
         return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
     }
 
+    // Builds the feather item.
     private static void BuildFeatherPrefab()
     {
         var glow = Mat("Feather", HotbarItems.Color(HotbarItems.Feather), emission: 1.6f);
@@ -251,6 +262,7 @@ public static class DerekContentBuilder
         if (list != null && !list.Contains(prefab)) { list.Add(new NetworkPrefab { Prefab = prefab }); EditorUtility.SetDirty(list); }
     }
 
+    // Adds the scripts and item list the player prefab needs.
     private static void UpdatePlayerPrefab()
     {
         var feather = AssetDatabase.LoadAssetAtPath<GameObject>(FeatherPath);
@@ -275,6 +287,7 @@ public static class DerekContentBuilder
         finally { PrefabUtility.UnloadPrefabContents(player); }
     }
 
+    // Puts the scenes in the build list in the right order.
     private static void UpdateBuildSettings()
     {
         var scenes = EditorBuildSettings.scenes.Where(s => s.path != TitlePath && s.path != LobbyPath && s.path != LevelPath).ToList();
@@ -527,6 +540,7 @@ public static class DerekContentBuilder
         var go = new GameObject(name); go.transform.SetParent(parent, false); return go.transform;
     }
 
+    // Makes a simple shape (cube, sphere and so on) as a child of something.
     private static GameObject Prim(PrimitiveType type, Transform parent, Vector3 localPosition, Vector3 scale, Material mat, bool collider)
     {
         var go = GameObject.CreatePrimitive(type);
@@ -537,6 +551,7 @@ public static class DerekContentBuilder
         return go;
     }
 
+    // Makes a box with a given centre and size.
     private static GameObject Box(string name, Transform parent, Vector3 center, Vector3 size, Material mat, bool isStatic)
     {
         var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -563,6 +578,7 @@ public static class DerekContentBuilder
         return slab;
     }
 
+    // Adds thin glowing strips along the edges of a platform.
     private static void Trim(Transform parent, Vector3 topCenter, Vector2 size)
     {
         float y = topCenter.y + 0.03f;
@@ -572,6 +588,7 @@ public static class DerekContentBuilder
         Object.DestroyImmediate(t.GetComponent<Collider>());
     }
 
+    // Makes a platform that slides back and forth.
     private static void MovingSlab(string name, Transform parent, Vector3 topCenter, Vector2 size, Vector3 travel, float period, float phase)
     {
         var slab = Box(name, parent, topCenter + Vector3.down * 0.3f, new Vector3(size.x, 0.6f, size.y), mover, false);
@@ -581,6 +598,7 @@ public static class DerekContentBuilder
         glow.name = "Glow";
     }
 
+    // Makes a checkpoint: the area that triggers it, the place to respawn, and its beacon.
     private static Checkpoint MakeCheckpoint(string name, Transform parent, Vector3 areaCenter, Vector3 areaSize, Vector3 spawnPos, Vector3 beaconBase)
     {
         var go = new GameObject(name);
@@ -605,6 +623,7 @@ public static class DerekContentBuilder
         return cp;
     }
 
+    // Makes a crank.
     private static CoopCrank MakeCrank(string name, Transform parent, Vector3 floor)
     {
         var go = new GameObject(name);
@@ -625,6 +644,7 @@ public static class DerekContentBuilder
         return crank;
     }
 
+    // Makes a pressure plate.
     private static CoopPlate MakePlate(string name, Transform parent, Vector3 floor)
     {
         var go = new GameObject(name);
@@ -646,6 +666,7 @@ public static class DerekContentBuilder
         return plate;
     }
 
+    // Makes a bridge out of planks and links it to the devices that hold it up.
     private static CoopBridge MakeBridge(string name, Transform parent, CoopDevice[] drivers, (Vector3 topCenter, Vector3 size)[] pieces)
     {
         var go = new GameObject(name);
@@ -663,6 +684,7 @@ public static class DerekContentBuilder
         return bridge;
     }
 
+    // Makes a socket that takes one kind of item.
     private static CubeSocket MakeSocket(string name, Transform parent, Vector3 floor, byte item, int group = 0)
     {
         var go = Box(name, parent, floor + Vector3.up * 0.5f, new Vector3(0.9f, 1f, 0.9f), pedestal, false);
@@ -680,6 +702,7 @@ public static class DerekContentBuilder
         return socket;
     }
 
+    // Places an item to pick up.
     private static GameObject Pickup(Transform parent, string prefabPath, Vector3 position)
     {
         var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
@@ -690,6 +713,7 @@ public static class DerekContentBuilder
         return go;
     }
 
+    // Makes an empty marker at a position.
     private static Transform Marker(string name, Transform parent, Vector3 position)
     {
         var go = new GameObject(name);
@@ -698,6 +722,7 @@ public static class DerekContentBuilder
         return go.transform;
     }
 
+    // Makes a floating text sign.
     private static WorldLabel Sign(Transform parent, Vector3 position, string text, float size, Color? color = null)
     {
         var go = new GameObject("Sign: " + text.Split('\n')[0]);
@@ -708,6 +733,7 @@ public static class DerekContentBuilder
         return label;
     }
 
+    // Makes the sun.
     private static Light Sun(Vector3 euler, Color color, float intensity)
     {
         var go = new GameObject("Directional Light");
@@ -717,6 +743,7 @@ public static class DerekContentBuilder
         return light;
     }
 
+    // Makes a small light.
     private static Light PointLight(Transform parent, Vector3 position, Color color, float range, float intensity)
     {
         var go = new GameObject("Light");
@@ -727,6 +754,7 @@ public static class DerekContentBuilder
         return light;
     }
 
+    // Sets the colour of the light that fills the shadows.
     private static void SetAmbient()
     {
         RenderSettings.ambientMode = AmbientMode.Trilight;
@@ -735,6 +763,7 @@ public static class DerekContentBuilder
         RenderSettings.ambientGroundColor = new Color(0.55f, 0.2f, 0.06f);
     }
 
+    // Creates a folder if it is not there yet.
     private static void EnsureFolder(string path)
     {
         if (AssetDatabase.IsValidFolder(path)) return;

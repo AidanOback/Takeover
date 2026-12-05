@@ -2,6 +2,7 @@ using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.UI;
 
+// Darkens your screen in pulses during the countdown before you are possessed.
 public class PossessionScreenEffect : NetworkBehaviour
 {
     [Header("References")]
@@ -18,6 +19,7 @@ public class PossessionScreenEffect : NetworkBehaviour
 
     private PossessionManager manager;
 
+    // Starts with the screen clear.
     private void Start()
     {
         manager = PossessionManager.Instance;
@@ -25,11 +27,12 @@ public class PossessionScreenEffect : NetworkBehaviour
         SetOverlayAlpha(0f);
     }
 
+    // Every frame, for your own player: show the effect only while you are the one being counted down.
     private void Update()
     {
         // Only show this player's screen effect
         // on the computer that owns this player.
-        if (!IsOwner)
+        if (!Team.IsMine(this))
             return;
 
         if (manager == null)
@@ -51,6 +54,7 @@ public class PossessionScreenEffect : NetworkBehaviour
         }
     }
 
+    // Pulses the darkness, faster and stronger as the countdown runs out.
     private void UpdateCountdownEffect()
     {
         // Smooth pulsing darkness
@@ -78,6 +82,7 @@ public class PossessionScreenEffect : NetworkBehaviour
         SetOverlayAlpha(alpha);
     }
 
+    // Sets how dark the overlay is (0 = clear).
     private void SetOverlayAlpha(float alpha)
     {
         if (blackOverlay == null)

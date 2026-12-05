@@ -1,6 +1,7 @@
 using UnityEngine;
 using UnityEngine.UI;
 
+// One colour square in the face editor's palette. Click it to paint with that colour.
 public class FaceColorButton : MonoBehaviour
 {
     [Header("UI")]
@@ -11,11 +12,13 @@ public class FaceColorButton : MonoBehaviour
 
     private Outline outline;
 
+    // Finds the outline that marks the chosen colour.
     private void Awake()
     {
         outline = GetComponent<Outline>();
     }
 
+    // Tells the button which editor it belongs to, which colour it stands for, and paints it that colour.
     public void Setup(
         FaceEditor editor,
         int index,
@@ -33,6 +36,7 @@ public class FaceColorButton : MonoBehaviour
         SetSelected(false);
     }
 
+    // Called by the button's click: pick this colour.
     public void SelectColor()
     {
         if (faceEditor == null)
@@ -43,6 +47,7 @@ public class FaceColorButton : MonoBehaviour
         );
     }
 
+    // Draws a thick outline around the square while its colour is the chosen one.
     public void SetSelected(bool selected)
     {
         if (outline == null)

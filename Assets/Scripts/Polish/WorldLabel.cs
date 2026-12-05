@@ -10,6 +10,7 @@ public sealed class WorldLabel : MonoBehaviour
     private TextMesh mesh;
     private MeshRenderer meshRenderer;
 
+    // Creates the text object.
     private void Start()
     {
         var child = new GameObject("Text");
@@ -31,12 +32,14 @@ public sealed class WorldLabel : MonoBehaviour
         return text.ToString().TrimEnd();
     }
 
+    // Changes what the label says and its colour.
     public void SetText(string value, Color tint)
     {
         text = value; color = tint;
         if (mesh != null) { mesh.text = value; mesh.color = tint; }
     }
 
+    // Turns the label so it always faces the camera.
     private void LateUpdate()
     {
         if (mesh == null) return;

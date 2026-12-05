@@ -1,8 +1,10 @@
 using Unity.Netcode;
 using UnityEngine;
 
+// Plain Host / Join buttons for testing a scene directly in the editor, without going through the title screen.
 public class NetworkTestUI : MonoBehaviour
 {
+    // Draws the buttons until a game is running.
     private void OnGUI()
     {
         if (NetworkManager.Singleton == null) return;

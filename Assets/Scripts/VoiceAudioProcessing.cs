@@ -1,7 +1,7 @@
 using System;
 
-// 16 kHz mono, 16 ms packets. Each IMA ADPCM block is independently decodable,
-// so losing an unreliable packet cannot corrupt the next block.
+// Packs voice into small packets and unpacks it again (a simple, old phone-style method called ADPCM).
+// Every packet can be unpacked by itself, so one lost packet never garbles the next one.
 public static class VoiceCodec
 {
     public const int SampleRate = 16000;
@@ -16,6 +16,7 @@ public static class VoiceCodec
         11487,12635,13899,15289,16818,18500,20350,22385,24623,27086,29794,32767 };
     private static int Clamp(int value, int low, int high) => Math.Min(high, Math.Max(low, value));
     public static bool IsNewer(ushort sequence, ushort previous) => (short)(sequence - previous) > 0;
+    // Squeezes one short piece of sound into a small packet to send. Each sample is stored as "how much it changed".
     public static byte[] Encode(float[] samples)
     {
         if (samples == null || samples.Length != FrameSamples) throw new ArgumentException("Expected one voice frame.");
@@ -36,6 +37,7 @@ public static class VoiceCodec
         }
         return bytes;
     }
+    // Turns a packet back into sound. Returns nothing if the packet looks wrong.
     public static float[] Decode(byte[] bytes)
     {
         if (bytes == null || bytes.Length != PacketBytes || bytes[2] > 88) return null;
@@ -50,6 +52,7 @@ public static class VoiceCodec
         }
         return samples;
     }
+    // Undoes one stored change to get the next sample.
     private static void DecodeNibble(int nibble, ref int predictor, ref int index)
     {
         int step = Steps[index], delta = step >> 3;
@@ -71,7 +74,9 @@ public sealed class VoiceNoiseSuppressor
     private readonly double[] noise = new double[Size], gains = new double[Size];
     private float lastInput, lastHighPass, gate = 1;
     private int frames, hangover;
+    // Starts with no noise removal learned yet.
     public VoiceNoiseSuppressor() { for (int i = 0; i < Size; i++) gains[i] = 1; }
+    // Cleans up one piece of microphone sound: learns what the background sounds like and turns it down.
     public void Process(float[] samples, bool suppress)
     {
         double power = 0;
@@ -112,6 +117,7 @@ public sealed class VoiceNoiseSuppressor
         frames++;
     }
     private static float Window(int index) => (float)Math.Sqrt(0.5 - 0.5 * Math.Cos(2 * Math.PI * index / Size));
+    // Splits sound into its pitches, or puts the pitches back together into sound.
     private void Transform(bool inverse)
     {
         for (int i = 1, j = 0; i < Size; i++)

@@ -23,7 +23,6 @@ public sealed class CoopPlate : CoopDevice
     private string shownText;
     private GameObject stoneVisual;
 
-    public override bool HeldByStanding => true;
     public int Needed => Course != null ? Course.Required(requiredBodies) : Mathf.Max(1, requiredBodies);
     protected override bool ServerHeld => holders.Count >= Needed;
 
@@ -44,6 +43,7 @@ public sealed class CoopPlate : CoopDevice
         return count;
     }
 
+    // Server: whoever stands on the plate is holding it. A weight stone on it counts as one more.
     public override void ServerTick(List<KeyValuePair<ulong, Vector3>> bodies)
     {
         holders.Clear();
@@ -52,6 +52,7 @@ public sealed class CoopPlate : CoopDevice
         if (Course != null && Course.HasStone(index)) holders.Add(StoneHolder);
     }
 
+    // Is this body close enough to put a stone on the plate or take it off?
     public bool InStoneRange(Vector3 body)
     {
         Vector3 delta = body - transform.position;
@@ -82,6 +83,7 @@ public sealed class CoopPlate : CoopDevice
         }
     }
 
+    // Shows the plate as pressed or not: the top sinks a little and the glow changes.
     public override void ShowActive(bool value)
     {
         if (started && shownActive == value) return;
@@ -92,12 +94,14 @@ public sealed class CoopPlate : CoopDevice
         if (started) Sfx.Play(Sfx.Id.Click, transform.position, 0.7f);
     }
 
+    // Remembers where the top of the plate sits when nothing is on it.
     private void Awake()
     {
         if (top != null) topStart = top.localPosition;
         // Lets the possessed-body AI "guard" a stone on this plate and pick it up at the worst moment.
         if (GetComponent<WeightStoneHook>() == null) gameObject.AddComponent<WeightStoneHook>();
     }
+    // Makes sure the plate looks right when the level starts.
     private void Start() { bool value = shownActive; ShowActive(value); started = true; }
 
     // The label, without words: a dot per person it needs (filled as they step on), or the seconds it stays on.

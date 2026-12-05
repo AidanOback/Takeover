@@ -12,6 +12,7 @@ public static class AICoreSetup
 {
     public const string TestScenePath = "Assets/Scenes/AITestCourse.unity";
 
+    // Menu item: adds the AI scripts to the player prefab.
     [MenuItem("Takeover/Set up AI and core systems")]
     public static void Install()
     {
@@ -29,6 +30,7 @@ public static class AICoreSetup
         Debug.Log("AI setup: Player prefab has PlayerCombat, PlayerVitals and PossessedBodyAI.");
     }
 
+    // Menu item: builds a small test level for trying the AI out.
     [MenuItem("Takeover/Build AI test course")]
     public static void BuildTestCourse()
     {
@@ -99,6 +101,7 @@ public static class AICoreSetup
         Debug.Log("AI setup: built " + TestScenePath + " and added it to the build.");
     }
 
+    // Makes a box-shaped piece of the test level.
     private static GameObject Box(string name, GameObject parent, Vector3 position, Vector3 size, Material material)
     {
         var box = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -111,6 +114,7 @@ public static class AICoreSetup
         return box;
     }
 
+    // Makes an empty marker at a position.
     private static Transform Marker(string name, GameObject parent, Vector3 position)
     {
         var marker = new GameObject(name);
@@ -119,6 +123,7 @@ public static class AICoreSetup
         return marker.transform;
     }
 
+    // Makes a checkpoint area.
     private static void Checkpoint(string name, GameObject parent, Vector3 center, Vector3 size, int index)
     {
         var go = new GameObject(name);
@@ -130,6 +135,7 @@ public static class AICoreSetup
         go.AddComponent<LevelCheckpoint>().index = index;
     }
 
+    // Makes a material of one colour, or loads the one made earlier.
     private static Material Material(string name, Color color, Color? emission = null)
     {
         if (!AssetDatabase.IsValidFolder("Assets/Materials/AITest")) AssetDatabase.CreateFolder("Assets/Materials", "AITest");

@@ -2,6 +2,7 @@ using System.Collections;
 using Unity.Netcode;
 using UnityEngine;
 
+// Changes the face on a possessed body: static while the AI is taking over, then an evil face.
 public class PossessionFaceEffect : NetworkBehaviour
 {
     [Header("Face")]
@@ -25,6 +26,7 @@ public class PossessionFaceEffect : NetworkBehaviour
     private PossessionManager.PossessionPhase lastPhase =
         PossessionManager.PossessionPhase.None;
 
+    // Runs when the player appears on the network: remember the normal face.
     public override void OnNetworkSpawn()
     {
         if (faceRenderer == null)
@@ -51,6 +53,7 @@ public class PossessionFaceEffect : NetworkBehaviour
         ApplyPhase(lastPhase);
     }
 
+    // Every frame: watch for the possession starting or ending on this body.
     private void Update()
     {
         if (manager == null)
@@ -66,6 +69,7 @@ public class PossessionFaceEffect : NetworkBehaviour
         }
     }
 
+    // Shows the right face for the stage the possession is in.
     private void ApplyPhase(
         PossessionManager.PossessionPhase phase)
     {
@@ -98,6 +102,7 @@ public class PossessionFaceEffect : NetworkBehaviour
         }
     }
 
+    // Keeps redrawing the static until it is stopped.
     private IEnumerator GlitchFace()
     {
         while (true)
@@ -110,6 +115,7 @@ public class PossessionFaceEffect : NetworkBehaviour
         }
     }
 
+    // Fills the face with random grey static.
     private void CreateRandomGlitch()
     {
         CreateTextureIfNeeded();
@@ -145,6 +151,7 @@ public class PossessionFaceEffect : NetworkBehaviour
         SetFaceTexture(effectTexture);
     }
 
+    // Draws the evil face: angry eyes and a jagged mouth.
     private void ShowEvilFace()
     {
         CreateTextureIfNeeded();
@@ -185,6 +192,7 @@ public class PossessionFaceEffect : NetworkBehaviour
         SetFaceTexture(effectTexture);
     }
 
+    // Puts the player's own face back.
     private void RestoreNormalFace()
     {
         if (originalTexture != null)
@@ -193,6 +201,7 @@ public class PossessionFaceEffect : NetworkBehaviour
         }
     }
 
+    // Creates the picture the effect is drawn on, the first time it is needed.
     private void CreateTextureIfNeeded()
     {
         if (effectTexture != null)
@@ -213,6 +222,7 @@ public class PossessionFaceEffect : NetworkBehaviour
             TextureWrapMode.Clamp;
     }
 
+    // Fills a rectangle of pixels with one colour.
     private void FillRectangle(
         int startX,
         int startY,
@@ -249,6 +259,7 @@ public class PossessionFaceEffect : NetworkBehaviour
         }
     }
 
+    // Draws a straight line of pixels.
     private void DrawLine(
         int x0,
         int y0,
@@ -299,6 +310,7 @@ public class PossessionFaceEffect : NetworkBehaviour
         }
     }
 
+    // The picture the face is showing now.
     private Texture GetCurrentTexture()
     {
         if (faceMaterial.HasProperty("_BaseMap"))
@@ -318,6 +330,7 @@ public class PossessionFaceEffect : NetworkBehaviour
         return null;
     }
 
+    // Shows a picture on the face.
     private void SetFaceTexture(Texture texture)
     {
         if (faceMaterial.HasProperty("_BaseMap"))

@@ -9,6 +9,7 @@ public static class RuntimeArt
     private static readonly Dictionary<string, Material> cache = new Dictionary<string, Material>();
     private static Font font;
 
+    // Forgets the saved materials when the game restarts in the editor.
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStatics() { lit = glow = particle = null; cache.Clear(); font = null; }
 
@@ -18,6 +19,7 @@ public static class RuntimeArt
     public static Material Glow(Color color, float intensity = 2f) => Make(ref glow, "Level1/RuntimeGlow", "Universal Render Pipeline/Lit", color, intensity, 2);
     public static Material Particle(Color color) => Make(ref particle, "Level1/RuntimeParticle", "Universal Render Pipeline/Particles/Unlit", color, 0, 3);
 
+    // Makes a material of one colour and brightness, or hands back the one made earlier.
     private static Material Make(ref Material baseMaterial, string resource, string shaderName, Color color, float emission, int kind)
     {
         string key = kind + ColorUtility.ToHtmlStringRGBA(color) + emission.ToString("0.0");

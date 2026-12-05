@@ -7,6 +7,7 @@ using UnityEngine.SceneManagement;
 // Scenes that contain a NetworkManager (SampleScene, test scenes) are left alone.
 public static class SceneBootstrap
 {
+    // Runs after any scene loads. If the scene cannot start a game by itself, go to the title screen.
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void RedirectIfNoNetwork()
     {

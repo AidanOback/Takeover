@@ -4,6 +4,7 @@ using UnityEngine;
 // Procedurally generated sound effects, so the game has audio without imported sound files.
 public static class Sfx
 {
+    // Every sound the game can play.
     public enum Id { Click, Chime, Sizzle, Whoosh, Clunk, Ping, Error, Fanfare, GameOver, Rumble, Tick, UiClick, Pickup }
     private const int Rate = 44100;
     private static readonly Dictionary<Id, AudioClip> clips = new Dictionary<Id, AudioClip>();
@@ -12,6 +13,7 @@ public static class Sfx
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStatics() => clips.Clear();
 
+    // Plays a sound at a place in the world. It gets quieter the further away you are.
     public static void Play(Id id, Vector3 position, float volume = 1f)
     {
         var clip = Get(id);
@@ -25,6 +27,7 @@ public static class Sfx
         Object.Destroy(go, clip.length + 0.1f);
     }
 
+    // Plays a sound at the same volume wherever you are (menus, win and lose).
     public static void Play2D(Id id, float volume = 1f)
     {
         var clip = Get(id);
@@ -37,6 +40,7 @@ public static class Sfx
         Object.Destroy(go, clip.length + 0.1f);
     }
 
+    // The clip for a sound. It is made the first time it is asked for, then kept.
     public static AudioClip Get(Id id)
     {
         if (clips.TryGetValue(id, out var cached) && cached != null) return cached;
@@ -47,6 +51,7 @@ public static class Sfx
         return clip;
     }
 
+    // Builds the wave for each sound from simple tones and noise. No audio files are used.
     private static float[] Generate(Id id)
     {
         switch (id)
@@ -70,6 +75,7 @@ public static class Sfx
 
     private static float Rand() => (float)(noise.NextDouble() * 2 - 1);
 
+    // One beep: a single pitch that fades out.
     private static float[] Tone(float seconds, float freq, float amp, bool square, float decay)
     {
         var data = new float[(int)(Rate * seconds)];
@@ -83,6 +89,7 @@ public static class Sfx
         return data;
     }
 
+    // A short tune: several pitches one after another.
     private static float[] Notes(float[] freqs, float noteSeconds, float amp, bool square = false, float tail = 0.2f)
     {
         int noteLength = (int)(Rate * noteSeconds);
@@ -103,6 +110,7 @@ public static class Sfx
         return data;
     }
 
+    // The hiss of something landing in lava.
     private static float[] Sizzle()
     {
         var data = new float[(int)(Rate * 0.9f)];
@@ -119,6 +127,7 @@ public static class Sfx
         return data;
     }
 
+    // A rush of air.
     private static float[] Whoosh()
     {
         var data = new float[(int)(Rate * 0.55f)];
@@ -133,6 +142,7 @@ public static class Sfx
         return data;
     }
 
+    // A low, heavy knock.
     private static float[] Clunk()
     {
         var data = new float[(int)(Rate * 0.4f)];
@@ -144,6 +154,7 @@ public static class Sfx
         return data;
     }
 
+    // A deep rumble that can loop.
     private static float[] Rumble()
     {
         // Seamless-ish loop of brown noise with a slow swell.

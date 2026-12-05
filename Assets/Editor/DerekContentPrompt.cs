@@ -9,6 +9,7 @@ public static class DerekContentPrompt
 
     static DerekContentPrompt() => EditorApplication.delayCall += Check;
 
+    // When the project is opened without a title scene, offers to build the content once.
     private static void Check()
     {
         if (SessionState.GetBool(AskedKey, false) || File.Exists("Assets/Scenes/Title.unity")) return;

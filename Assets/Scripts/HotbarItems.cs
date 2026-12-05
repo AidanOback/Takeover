@@ -1,5 +1,6 @@
 using UnityEngine;
 
+// The list of items in the game: their numbers, names and colours.
 public static class HotbarItems
 {
     public const int SlotCount = 5;
@@ -11,16 +12,15 @@ public static class HotbarItems
     public const byte WeightStone = 10;
     public const byte LastItem = 10;
     public static bool IsValid(byte item) => item >= 1 && item <= LastItem;
-    public static bool IsCube(byte item) => item >= 1 && item <= 5;
     public static bool IsKeyFragment(byte item) => item >= KeyFragment1 && item <= KeyFragment3;
-    // Dropped from the hotbar when the carrier dies.
-    public static bool LostOnDeath(byte item) => IsKeyFragment(item) || item == WeightStone;
+    // The name shown for an item.
     public static string Name(byte item) => item switch
     {
         1 => "Red cube", 2 => "Blue cube", 3 => "Green cube",
         4 => "Yellow cube", 5 => "Purple cube", 6 => "Feather",
         7 => "Key fragment I", 8 => "Key fragment II", 9 => "Key fragment III", 10 => "Weight stone", _ => "Empty"
     };
+    // The colour shown for an item.
     public static Color Color(byte item) => item switch
     {
         1 => new Color(0.95f, 0.22f, 0.25f), 2 => new Color(0.18f, 0.52f, 1f),

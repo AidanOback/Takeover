@@ -9,19 +9,29 @@ using UnityEngine;
 // The server checks every claim (distance and aim) before it counts.
 public sealed class GhostPuzzleManager : NetworkBehaviour
 {
+    // The three puzzles a ghost can get: fly through rings, press switches in order, or collect wisps.
     public enum PuzzleKind : byte { None, Rings, Switches, Wisps }
     public static GhostPuzzleManager Instance { get; private set; }
 
     public const int RingCount = 5, SwitchCount = 4, SequenceLength = 5, WispCount = 6;
-    public const float TouchRadius = 2.6f, SwitchRange = 7.5f, SwitchAimDegrees = 14f;
+    public const float RingRadius = 2.4f, TouchRadius = 2.7f, WispReachUpDown = 3.4f, SwitchRange = 7.5f, SwitchAimDegrees = 14f;
     public static readonly Color[] SwitchColors =
         { new Color(1f, 0.25f, 0.25f), new Color(0.25f, 1f, 0.4f), new Color(0.3f, 0.55f, 1f), new Color(1f, 0.85f, 0.2f) };
     public static readonly string[] SwitchNames = { "red", "green", "blue", "yellow" };
 
+    [Header("Which tasks this level gives its ghosts")]
+    public bool allowRings = true;
+    public bool allowSwitches = true;
+    public bool allowWisps = true;
+    [Tooltip("How many rings a ring task has.")]
+    [Range(3, 8)] public int rings = RingCount;
+    [Tooltip("Indoor levels: keep everything inside this box (world space). Zero size = anywhere.")]
+    public Vector3 areaCenter, areaSize;
+
     public readonly NetworkVariable<PuzzleKind> Kind = new NetworkVariable<PuzzleKind>(PuzzleKind.None);
     public readonly NetworkVariable<ulong> ForClient = new NetworkVariable<ulong>(ulong.MaxValue);
     public readonly NetworkVariable<int> Seed = new NetworkVariable<int>(0);
-    public readonly NetworkVariable<int> Progress = new NetworkVariable<int>(0);   // rings/switches: next step. wisps: bitmask
+    public readonly NetworkVariable<int> Progress = new NetworkVariable<int>(0);   // rings/switches: which step is next. wisps: one on/off flag per wisp collected
     public readonly NetworkVariable<int> Mistakes = new NetworkVariable<int>(0);
     public readonly NetworkVariable<Vector3> Anchor = new NetworkVariable<Vector3>(Vector3.zero);
     public NetworkList<Vector3> Points;
@@ -29,6 +39,7 @@ public sealed class GhostPuzzleManager : NetworkBehaviour
     private GhostPuzzleView view;
     private PuzzleKind lastKind;
 
+    // Sets this as the puzzle manager and creates the shared list of points.
     private void Awake()
     {
         Instance = this;
@@ -37,17 +48,20 @@ public sealed class GhostPuzzleManager : NetworkBehaviour
 
     public override void OnNetworkSpawn() => Instance = this;
 
+    // Removes the puzzle's visuals when this leaves the network.
     public override void OnNetworkDespawn()
     {
         if (view != null) Destroy(view.gameObject);
     }
 
+    // Clears the "current manager" pointer when this is destroyed.
     public override void OnDestroy()
     {
         if (Instance == this) Instance = null;
         base.OnDestroy();
     }
 
+    // The order the switches must be pressed in. The same seed gives the same order on every machine.
     public static int[] Sequence(int seed)
     {
         var random = new System.Random(seed);
@@ -62,10 +76,11 @@ public sealed class GhostPuzzleManager : NetworkBehaviour
     }
 
     public bool IsComplete =>
-        Kind.Value == PuzzleKind.Rings ? Progress.Value >= RingCount :
+        Kind.Value == PuzzleKind.Rings ? Points.Count > 0 && Progress.Value >= Points.Count :
         Kind.Value == PuzzleKind.Switches ? Progress.Value >= SequenceLength :
         Kind.Value == PuzzleKind.Wisps && Progress.Value == (1 << WispCount) - 1;
 
+    // Every frame: the host runs the rules, and everyone keeps the visuals up to date.
     private void Update()
     {
         if (!IsSpawned) return;
@@ -81,19 +96,26 @@ public sealed class GhostPuzzleManager : NetworkBehaviour
             possession.Phase.Value == PossessionManager.PossessionPhase.Active && possession.PossessedClientId.Value != ulong.MaxValue;
         var course = Level1Course.Instance;
         if (course != null && course.Finished) active = false;
+        // A possessed bot has no ghost to give a task to.
+        if (active && Team.IsBot(possession.PossessedClientId.Value)) active = false;
         if (active && (Kind.Value == PuzzleKind.None || ForClient.Value != possession.PossessedClientId.Value))
             Generate(possession.PossessedClientId.Value);
         else if (!active && Kind.Value != PuzzleKind.None)
             Clear();
     }
 
+    // Host: makes up a new puzzle around the player who just lost their body.
     private void Generate(ulong client)
     {
         var body = Level1Course.BodyOf(client);
         if (body == null) return;
-        var kinds = new[] { PuzzleKind.Rings, PuzzleKind.Switches, PuzzleKind.Wisps };
+        var kinds = new System.Collections.Generic.List<PuzzleKind>();
+        if (allowRings) kinds.Add(PuzzleKind.Rings);
+        if (allowSwitches) kinds.Add(PuzzleKind.Switches);
+        if (allowWisps) kinds.Add(PuzzleKind.Wisps);
+        if (kinds.Count == 0) kinds.Add(PuzzleKind.Rings);
         PuzzleKind kind;
-        do kind = kinds[Random.Range(0, kinds.Length)]; while (kind == lastKind && Random.value < 0.75f);
+        do kind = kinds[Random.Range(0, kinds.Count)]; while (kinds.Count > 1 && kind == lastKind && Random.value < 0.75f);
         lastKind = kind;
 
         float floor = Level1Course.Instance != null ? Level1Course.Instance.lavaSurfaceY + 3f : -100f;
@@ -103,12 +125,13 @@ public sealed class GhostPuzzleManager : NetworkBehaviour
         {
             float angle = Random.Range(0f, 360f);
             Vector3 previous = anchor;
-            for (int i = 0; i < RingCount; i++)
+            int count = Mathf.Clamp(rings, 3, 8);
+            for (int i = 0; i < count; i++)
             {
                 angle += Random.Range(55f, 95f);
-                float radius = Random.Range(6f, 10f);
-                Vector3 wanted = anchor + Quaternion.Euler(0, angle, 0) * Vector3.forward * radius + Vector3.up * (1f + i * 1.3f);
-                previous = FreeSpot(wanted, 1.6f, floor);
+                float radius = Random.Range(7f, 12f);
+                Vector3 wanted = anchor + Quaternion.Euler(0, angle, 0) * Vector3.forward * radius + Vector3.up * (1.5f + i * 1.4f);
+                previous = FreeSpot(wanted, RingRadius + 0.4f, floor);
                 Points.Add(previous);
             }
         }
@@ -140,19 +163,31 @@ public sealed class GhostPuzzleManager : NetworkBehaviour
     }
 
     // Nudge a point out of level geometry (and above the lava).
-    private static Vector3 FreeSpot(Vector3 wanted, float clearance, float floor)
+    private Vector3 FreeSpot(Vector3 wanted, float clearance, float floor)
     {
-        wanted.y = Mathf.Max(wanted.y, floor);
+        wanted = Inside(wanted, clearance, floor);
         if (!Physics.CheckSphere(wanted, clearance, ~0, QueryTriggerInteraction.Ignore)) return wanted;
         for (int attempt = 1; attempt <= 24; attempt++)
         {
-            Vector3 candidate = wanted + Random.insideUnitSphere * (attempt * 0.5f) + Vector3.up * (attempt * 0.35f);
-            candidate.y = Mathf.Max(candidate.y, floor);
+            Vector3 candidate = Inside(wanted + Random.insideUnitSphere * (attempt * 0.5f) + Vector3.up * (attempt * 0.35f), clearance, floor);
             if (!Physics.CheckSphere(candidate, clearance, ~0, QueryTriggerInteraction.Ignore)) return candidate;
         }
-        return wanted + Vector3.up * 6f;
+        return Inside(wanted + Vector3.up * 6f, clearance, floor);
     }
 
+    // Pulls a point back inside the level's puzzle area so nothing ends up in a wall or under the floor.
+    private Vector3 Inside(Vector3 point, float clearance, float floor)
+    {
+        point.y = Mathf.Max(point.y, floor);
+        if (areaSize.x <= 0f || areaSize.y <= 0f || areaSize.z <= 0f) return point;
+        Vector3 half = areaSize * 0.5f - Vector3.one * clearance;
+        point.x = Mathf.Clamp(point.x, areaCenter.x - half.x, areaCenter.x + half.x);
+        point.y = Mathf.Clamp(point.y, areaCenter.y - half.y, areaCenter.y + half.y);
+        point.z = Mathf.Clamp(point.z, areaCenter.z - half.z, areaCenter.z + half.z);
+        return point;
+    }
+
+    // Removes the current puzzle.
     private void Clear()
     {
         Kind.Value = PuzzleKind.None;
@@ -161,16 +196,30 @@ public sealed class GhostPuzzleManager : NetworkBehaviour
         Points.Clear();
     }
 
+    // Is this message really from the ghost the puzzle is for?
     private bool ValidSender(ulong client) =>
         IsServer && Kind.Value != PuzzleKind.None && client == ForClient.Value && GameplayInput.IsGhost(client);
 
+    // Is every number in this vector a real number? (Guards against bad data from a client.)
     private static bool Finite(Vector3 v) => !float.IsNaN(v.x) && !float.IsNaN(v.y) && !float.IsNaN(v.z) &&
         !float.IsInfinity(v.x) && !float.IsInfinity(v.y) && !float.IsInfinity(v.z);
 
+    // Is a ghost at `ghost` touching the ring or wisp at `point`? A ring counts anywhere inside it. A wisp also
+    // counts from a little above or below, so skimming over one still catches it.
+    public static bool Touching(Vector3 ghost, Vector3 point, PuzzleKind kind, float slack)
+    {
+        if (kind != PuzzleKind.Wisps) return Vector3.Distance(ghost, point) <= TouchRadius + slack;
+        Vector3 flat = ghost - point;
+        float up = Mathf.Abs(flat.y);
+        flat.y = 0f;
+        return flat.magnitude <= TouchRadius + slack && up <= WispReachUpDown + slack;
+    }
+
+    // Host: the ghost says it touched a ring or wisp. Check it is really there, then count it.
     public void ServerReach(ulong client, int index, Vector3 ghostPosition)
     {
         if (!ValidSender(client) || !Finite(ghostPosition) || index < 0 || index >= Points.Count) return;
-        if (Vector3.Distance(ghostPosition, Points[index]) > TouchRadius + 0.6f) return;
+        if (!Touching(ghostPosition, Points[index], Kind.Value, 0.6f)) return;
         if (Kind.Value == PuzzleKind.Rings)
         {
             if (index != Progress.Value) return;
@@ -186,6 +235,7 @@ public sealed class GhostPuzzleManager : NetworkBehaviour
         if (IsComplete) Solve(client);
     }
 
+    // Host: the ghost says it pressed a switch. Check it is looking at it, and whether it is the next one in order.
     public void ServerPressSwitch(ulong client, int index, Vector3 eye, Vector3 forward)
     {
         if (!ValidSender(client) || Kind.Value != PuzzleKind.Switches || index < 0 || index >= Points.Count ||
@@ -198,6 +248,7 @@ public sealed class GhostPuzzleManager : NetworkBehaviour
         if (IsComplete) Solve(client);
     }
 
+    // Host: the puzzle is done. The player gets their body back.
     private void Solve(ulong client)
     {
         SolvedRpc(client);
@@ -206,12 +257,13 @@ public sealed class GhostPuzzleManager : NetworkBehaviour
         if (PossessionManager.Instance != null) PossessionManager.Instance.GhostTaskCompleted();
     }
 
+    // Everyone: the player who solved it hears the fanfare and sees the message.
     [Rpc(SendTo.ClientsAndHost)]
     private void SolvedRpc(ulong client)
     {
         if (NetworkManager.LocalClientId != client) return;
         Sfx.Play2D(Sfx.Id.Fanfare, 0.6f);
-        if (LevelHUD.Instance != null) LevelHUD.Instance.Toast("You took your body back!", 3);
+        GameHud.Toast("You took your body back", 3);
     }
 
     // ---------------- ghost's computer ----------------

@@ -22,6 +22,7 @@ public sealed class LevelRules : MonoBehaviour
     public const float PivotHeight = 1.05f;
 
     private void Awake() => Current = this;
+    // Clears the "current rules" pointer when the level is unloaded.
     private void OnDestroy() { if (Current == this) Current = null; }
 
     public static float KillHeight => Current != null ? Current.killHeight :
@@ -46,6 +47,7 @@ public sealed class LevelRules : MonoBehaviour
 
     public static bool TryGetProgressTarget(out Vector3 target) => TryGetProgressTarget(TeamCheckpoint, out target);
 
+    // Where a player should appear for a checkpoint. Players are spread out so they do not stack on each other.
     public static Vector3 SpawnPosition(int checkpoint, ulong client, out Quaternion rotation)
     {
         rotation = Quaternion.identity;
@@ -104,6 +106,4 @@ public sealed class LevelRules : MonoBehaviour
         if (rules.finish != null) { target = rules.finish.position; return true; }
         return false;
     }
-
-    public static IEnumerable<LevelCheckpoint> Checkpoints => LevelCheckpoint.All;
 }

@@ -15,18 +15,21 @@ public sealed class VoiceDevelopmentProbe : MonoBehaviour
     private bool attemptedFinish;
     private bool sendVoice = true;
     private bool loggedTutorialReveal, loggedTutorialFinish;
+    // Starts the voice test player when the game is launched with -takeover-voice-probe.
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Launch()
     {
         if (Array.IndexOf(Environment.GetCommandLineArgs(), "-takeover-voice-probe") < 0) return;
-        var obj = new GameObject("Development voice probe"); DontDestroyOnLoad(obj); obj.AddComponent<VoiceDevelopmentProbe>();
+        var obj = new GameObject("Development voice probe"); GameSession.KeepForever(obj); obj.AddComponent<VoiceDevelopmentProbe>();
     }
+    // Joins the host as a second player.
     private IEnumerator Start()
     {
         yield return null;
         NetworkManager.Singleton.OnClientConnectedCallback += OnConnected;
         NetworkManager.Singleton.StartClient();
     }
+    // Once connected, listens for the host's test messages.
     private void OnConnected(ulong client)
     {
         var manager = NetworkManager.Singleton;
@@ -46,6 +49,7 @@ public sealed class VoiceDevelopmentProbe : MonoBehaviour
             if (sender == NetworkManager.ServerClientId) StartCoroutine(TutorialGhostCheck());
         });
     }
+    // Test: plays through the ghost part of the tutorial and logs the result.
     private IEnumerator TutorialGhostCheck()
     {
         var course = TutorialCourse.Instance;
@@ -69,6 +73,7 @@ public sealed class VoiceDevelopmentProbe : MonoBehaviour
         if (GameplayInput.IsGhost(actor.OwnerClientId)) Debug.LogError("PROBE tutorial remote switch failed");
         else Debug.Log("PROBE PASS remote ghost used switch and body restored");
     }
+    // Test: picks an item up and drops it again, and logs the result.
     private IEnumerator ExchangeItem(ulong id)
     {
         var manager = NetworkManager.Singleton;
@@ -90,6 +95,7 @@ public sealed class VoiceDevelopmentProbe : MonoBehaviour
         if (inventory.SelectedItem != 0) Debug.LogError("PROBE exchange: drop failed");
         else Debug.Log("PROBE dropped color " + color + "; PASS exchange");
     }
+    // Every frame: log changes in the possession so a test can read them.
     private void Update()
     {
         var manager = NetworkManager.Singleton;

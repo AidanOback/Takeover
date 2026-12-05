@@ -1,7 +1,8 @@
 using System;
 using UnityEngine;
 
-// Audio callback uses a bounded, locked buffer; Unity APIs are only used on the main thread.
+// Plays one remote player's voice. Sound arrives in pieces and waits in a short queue until the speaker needs it.
+// The sound system reads the queue from its own thread, so the queue is locked while either side touches it.
 public sealed class VoicePlayback : MonoBehaviour
 {
     private readonly float[] ring = new float[VoiceCodec.SampleRate];
@@ -12,6 +13,7 @@ public sealed class VoicePlayback : MonoBehaviour
     private AudioClip clip;
     private volatile bool muted;
     private float resamplePosition, sampleStep;
+    // Creates the speaker for one remote player's voice.
     public void Initialize()
     {
         var source = gameObject.AddComponent<AudioSource>();
@@ -21,11 +23,13 @@ public sealed class VoicePlayback : MonoBehaviour
         source.ignoreListenerPause = true;
         source.Play();
     }
+    // Mutes or unmutes this voice. Muting also throws away what was waiting to play.
     public void SetMuted(bool value)
     {
         muted = value;
         if (value) lock (sync) { read = write = count = 0; primed = false; hasSequence = false; }
     }
+    // Adds a piece of voice to the queue. Pieces that arrive late or twice are dropped.
     public bool Enqueue(ushort sequence, float[] samples)
     {
         if (muted || samples == null) return false;
@@ -41,11 +45,13 @@ public sealed class VoicePlayback : MonoBehaviour
             return true;
         }
     }
+    // Adds one sample. When the queue is full the oldest sample is dropped.
     private void Push(float value)
     {
         ring[write] = value; write = (write + 1) % ring.Length;
         if (count == ring.Length) read = (read + 1) % ring.Length; else count++;
     }
+    // Called by the sound system when it needs more sound: hands it the next samples from the queue.
     private void OnAudioFilterRead(float[] data, int channels)
     {
         Array.Clear(data, 0, data.Length);
@@ -65,5 +71,6 @@ public sealed class VoicePlayback : MonoBehaviour
             if (count <= 1) { primed = false; resamplePosition = 0; }
         }
     }
+    // Frees the clip when this is destroyed.
     private void OnDestroy() { muted = true; if (clip != null) Destroy(clip); }
 }

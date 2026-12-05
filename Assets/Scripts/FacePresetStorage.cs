@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using UnityEngine;
 
+// Keeps your saved faces in a small file on this computer, so they are still there next time you play.
 public static class FacePresetStorage
 {
     public const int CustomSlotCount = 10;
@@ -9,6 +10,7 @@ public static class FacePresetStorage
     private const int CurrentDataVersion = 1;
     private const string FileName = "face_presets.json";
 
+    // What the file holds: a version number and one text entry per slot.
     [Serializable]
     private class SaveFile
     {
@@ -30,6 +32,7 @@ public static class FacePresetStorage
         }
     }
 
+    // Reads the file the first time it is needed. A missing or broken file just means no saved faces.
     private static void EnsureLoaded()
     {
         if (hasLoaded)
@@ -69,6 +72,7 @@ public static class FacePresetStorage
         }
     }
 
+    // Starts with every slot empty.
     private static void CreateEmptySave()
     {
         loadedData = new SaveFile();
@@ -85,6 +89,7 @@ public static class FacePresetStorage
         }
     }
 
+    // Makes sure there is exactly one entry for every slot.
     private static void EnsureSlotArray()
     {
         if (loadedData.slots == null)
@@ -116,6 +121,7 @@ public static class FacePresetStorage
         }
     }
 
+    // Is a face saved in this slot?
     public static bool HasPreset(int slotIndex)
     {
         EnsureLoaded();
@@ -128,6 +134,7 @@ public static class FacePresetStorage
         );
     }
 
+    // The face saved in a slot, or nothing if the slot is empty.
     public static byte[] LoadPreset(int slotIndex)
     {
         EnsureLoaded();
@@ -157,6 +164,7 @@ public static class FacePresetStorage
         }
     }
 
+    // Saves a face into a slot and writes the file.
     public static void SavePreset(
         int slotIndex,
         byte[] faceData
@@ -176,6 +184,7 @@ public static class FacePresetStorage
         SaveToDisk();
     }
 
+    // Empties a slot and writes the file.
     public static void DeletePreset(
         int slotIndex
     )
@@ -190,6 +199,7 @@ public static class FacePresetStorage
         SaveToDisk();
     }
 
+    // Writes everything to the file.
     private static void SaveToDisk()
     {
         try
@@ -214,6 +224,7 @@ public static class FacePresetStorage
         }
     }
 
+    // Is this a real slot number?
     private static bool IsValidSlot(
         int slotIndex
     )

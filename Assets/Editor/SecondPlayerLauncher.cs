@@ -14,12 +14,15 @@ public static class SecondPlayerLauncher
 {
     private const string ExePath = "Builds/LocalTest/Takeover.exe";
 
+    // Menu item: build the game and open a second window that joins this computer.
     [MenuItem("Takeover/Test/Build + launch 2nd player (joins Editor)", priority = 20)]
     public static void BuildAndJoin() { if (Build()) Launch("-takeover-join 127.0.0.1"); }
 
+    // Menu item: build the game and open a second window that hosts.
     [MenuItem("Takeover/Test/Build + launch 2nd player (hosts; Editor joins)", priority = 21)]
     public static void BuildAndHost() { if (Build()) Launch("-takeover-host"); }
 
+    // Menu item: open another window from the last build, without building again.
     [MenuItem("Takeover/Test/Launch last build again (joins Editor)", priority = 40)]
     public static void LaunchAgain()
     {
@@ -27,6 +30,7 @@ public static class SecondPlayerLauncher
         Launch("-takeover-join 127.0.0.1");
     }
 
+    // Builds the test copy of the game. Returns false if the build failed.
     private static bool Build()
     {
         // Both windows must keep running while the other one has focus.
@@ -62,6 +66,7 @@ public static class SecondPlayerLauncher
         return true;
     }
 
+    // Opens the built game in a small window with the given command line.
     private static void Launch(string arguments)
     {
         string exe = Path.GetFullPath(ExePath);

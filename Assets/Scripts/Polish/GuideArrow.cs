@@ -2,23 +2,22 @@ using System.Collections.Generic;
 using Takeover.AI;
 using Unity.Netcode;
 using UnityEngine;
-using UnityEngine.UI;
 
 // Shows this machine's player where they are headed, without words, and nothing about how to get there:
 //   - in a level and in the lobby: one bobbing arrow over the next checkpoint, the finish or the launch pad.
 //     Working out the puzzles in between is the players' job.
-//   - in the tutorial only: also a trail of chevrons along the route (it uses the same map and pathfinder as
-//     the possessed-body AI) and a chevron on screen when the way on is behind the camera.
-// Nothing here is networked and nothing has a collider.
+//   - in the tutorial: one small arrow on the floor a couple of steps ahead, pointing the way on (it uses the
+//     same map and pathfinder as the possessed-body AI). No trail and nothing on screen.
+// It can be switched off in Settings. Nothing here is networked and nothing has a collider.
 public sealed class GuideArrow : MonoBehaviour
 {
+    // What the arrow is showing: nothing, "go here", or "use this".
     private enum Kind { None, Go, Use }
 
     public static bool Enabled = true;
 
     private const float ReplanSeconds = 0.35f;
-    private const float Spacing = 1.5f, TrailStart = 1.3f, TrailLength = 15f;
-    private const int Chevrons = 11;
+    private const float NudgeAhead = 2.3f, NudgeTravel = 0.7f;
     private static readonly Color GoColor = new Color(0.3f, 0.95f, 0.78f);
     private static readonly Color UseColor = new Color(1f, 0.85f, 0.25f);
 
@@ -28,44 +27,34 @@ public sealed class GuideArrow : MonoBehaviour
     private Color color = GoColor;
     private readonly List<Vector3> route = new List<Vector3>();
     private readonly List<PathStep> steps = new List<PathStep>();
-    private bool pointerWanted;             // tutorial only
+    private bool floorArrow;                // tutorial: the small arrow on the floor instead of the marker
     private float nextPlan;
 
-    private Transform[] chevrons;
-    private Renderer[] chevronRenderers;
+    private Transform nudge;
+    private Renderer nudgeRenderer;
     private Transform marker;
     private Renderer markerRenderer;
-    private Image pointer;
     private Color shownColor = Color.clear;
 
+    // Creates the arrows once when the game starts. They stay for the whole session.
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Boot()
     {
         if (Application.isBatchMode) return;
         var go = new GameObject("Guide arrows");
-        DontDestroyOnLoad(go);
+        GameSession.KeepForever(go);
         go.AddComponent<GuideArrow>();
     }
 
+    // Builds the two shapes: the arrow on the floor and the marker that floats over the goal.
     private void Awake()
     {
-        var chevronMesh = ChevronMesh();
-        chevrons = new Transform[Chevrons];
-        chevronRenderers = new Renderer[Chevrons];
-        for (int i = 0; i < Chevrons; i++)
-        {
-            chevrons[i] = Part("Chevron", chevronMesh, out chevronRenderers[i]);
-        }
+        nudge = Part("Floor arrow", ChevronMesh(), out nudgeRenderer);
         marker = Part("Marker", ArrowMesh(), out markerRenderer);
-
-        var canvas = new GameObject("Guide pointer");
-        canvas.transform.SetParent(transform, false);
-        var root = UiKit.Canvas(canvas, 80);
-        pointer = UiKit.Image("Pointer", root, GoColor, Vector2.zero, new Vector2(44, 44));
-        pointer.sprite = PointerSprite();
         Hide();
     }
 
+    // Makes one arrow shape as its own object.
     private Transform Part(string name, Mesh mesh, out Renderer rend)
     {
         var go = new GameObject(name, typeof(MeshFilter), typeof(MeshRenderer));
@@ -77,18 +66,18 @@ public sealed class GuideArrow : MonoBehaviour
         return go.transform;
     }
 
+    // Hides both arrows.
     private void Hide()
     {
-        foreach (var chevron in chevrons) chevron.gameObject.SetActive(false);
+        nudge.gameObject.SetActive(false);
         marker.gameObject.SetActive(false);
-        pointer.enabled = false;
     }
 
     // ---------------- every frame ----------------
     private void LateUpdate()
     {
         var body = LocalBody();
-        if (!Enabled || body == null || GameplayInput.Blocked) { kind = Kind.None; Hide(); return; }
+        if (!Enabled || !GameSettings.GuideArrow || body == null || GameplayInput.Blocked) { kind = Kind.None; Hide(); return; }
         Vector3 feet = body.position + Vector3.down * LevelRules.PivotHeight;
 
         if (Time.time >= nextPlan)
@@ -99,11 +88,12 @@ public sealed class GuideArrow : MonoBehaviour
         if (kind == Kind.None) { Hide(); return; }
         if (route.Count > 0) route[0] = feet;
         Tint();
-        DrawTrail();
-        DrawMarker();
-        DrawPointer(body, feet);
+        bool onFloor = floorArrow && kind == Kind.Go;
+        if (onFloor) DrawNudge(feet); else nudge.gameObject.SetActive(false);
+        if (onFloor) marker.gameObject.SetActive(false); else DrawMarker();
     }
 
+    // The body of the player on this machine, or nothing if no game is running.
     private static Transform LocalBody()
     {
         var manager = NetworkManager.Singleton;
@@ -111,38 +101,37 @@ public sealed class GuideArrow : MonoBehaviour
         return manager.LocalClient.PlayerObject.transform;
     }
 
+    // Recolours both arrows when the colour changes.
     private void Tint()
     {
         if (color == shownColor) return;
         shownColor = color;
-        var trail = RuntimeArt.Glow(color, 1.6f);
-        foreach (var rend in chevronRenderers) rend.sharedMaterial = trail;
+        nudgeRenderer.sharedMaterial = RuntimeArt.Glow(color, 0.9f);
         markerRenderer.sharedMaterial = RuntimeArt.Glow(color, 2.4f);
-        pointer.color = color;
     }
 
-    private void DrawTrail()
+    // One small arrow on the floor, a couple of steps ahead along the way on. It drifts forward a little and
+    // starts again, which reads as "this way" without a trail.
+    private void DrawNudge(Vector3 feet)
     {
-        float total = 0f;
-        for (int i = 1; i < route.Count; i++) total += Vector3.Distance(route[i - 1], route[i]);
-        float flow = Time.time * 1.8f % Spacing;
-        float end = Mathf.Min(total - 0.6f, TrailStart + TrailLength);
-        for (int i = 0; i < Chevrons; i++)
-        {
-            float d = TrailStart + flow + i * Spacing;
-            bool show = route.Count > 1 && d < end;
-            chevrons[i].gameObject.SetActive(show);
-            if (!show) continue;
-            PointAlong(d, out Vector3 at, out Vector3 heading);
-            chevrons[i].position = at + Vector3.up * 0.07f;
-            heading.y = 0f;
-            if (heading.sqrMagnitude > 0.0001f) chevrons[i].rotation = Quaternion.LookRotation(heading);
-            // Grow in at the near end and shrink away at the far end, so the flow has no hard edges.
-            float edge = Mathf.Min(Mathf.InverseLerp(TrailStart, TrailStart + 1f, d), Mathf.InverseLerp(end, end - 1.5f, d));
-            chevrons[i].localScale = Vector3.one * Mathf.Lerp(0.35f, 1f, edge);
-        }
+        Vector3 toGoal = target - feet; toGoal.y = 0f;
+        if (toGoal.magnitude < NudgeAhead + 0.6f) { nudge.gameObject.SetActive(false); return; }
+        float cycle = Time.time * 0.55f % 1f;
+        float distance = NudgeAhead + cycle * NudgeTravel;
+        Vector3 at, heading;
+        if (route.Count > 1) PointAlong(distance, out at, out heading);
+        else { heading = toGoal; at = feet + toGoal.normalized * distance; }
+        heading.y = 0f;
+        if (heading.sqrMagnitude < 0.0001f) { nudge.gameObject.SetActive(false); return; }
+        nudge.gameObject.SetActive(true);
+        nudge.position = at + Vector3.up * 0.06f;
+        nudge.rotation = Quaternion.LookRotation(heading);
+        // Grows in at the start of each drift and shrinks away at the end.
+        float edge = Mathf.Min(Mathf.InverseLerp(0f, 0.25f, cycle), Mathf.InverseLerp(1f, 0.7f, cycle));
+        nudge.localScale = Vector3.one * Mathf.Lerp(0.3f, 0.72f, edge);
     }
 
+    // Finds the point a given distance along the route, and which way the route heads there.
     private void PointAlong(float distance, out Vector3 point, out Vector3 heading)
     {
         point = route[0]; heading = Vector3.forward;
@@ -158,6 +147,7 @@ public sealed class GuideArrow : MonoBehaviour
         }
     }
 
+    // Bobs and spins the marker above the goal.
     private void DrawMarker()
     {
         marker.gameObject.SetActive(true);
@@ -165,37 +155,19 @@ public sealed class GuideArrow : MonoBehaviour
         marker.rotation = Quaternion.Euler(0f, Time.time * 120f, 0f);
     }
 
-    // When the trail and the marker are behind the player, a chevron on screen says which way to turn.
-    private void DrawPointer(Transform body, Vector3 feet)
-    {
-        var view = Camera.main;
-        if (view == null || !pointerWanted) { pointer.enabled = false; return; }
-        Vector3 focus = target;
-        if (route.Count > 1) PointAlong(4f, out focus, out _);
-        Vector3 to = focus - feet; to.y = 0f;
-        Vector3 forward = view.transform.forward; forward.y = 0f;
-        if (to.sqrMagnitude < 4f || forward.sqrMagnitude < 0.0001f) { pointer.enabled = false; return; }
-        float angle = Vector3.SignedAngle(forward, to, Vector3.up);
-        pointer.enabled = Mathf.Abs(angle) > 55f;
-        if (!pointer.enabled) return;
-        float radians = angle * Mathf.Deg2Rad;
-        pointer.rectTransform.anchoredPosition = new Vector2(Mathf.Sin(radians), Mathf.Cos(radians)) * 150f;
-        pointer.rectTransform.localRotation = Quaternion.Euler(0f, 0f, -angle);
-    }
-
     // ---------------- deciding what to show ----------------
     private void Plan(Transform body, Vector3 feet)
     {
         kind = Kind.None;
         route.Clear();
-        pointerWanted = false;
+        floorArrow = false;
         var manager = NetworkManager.Singleton;
         bool ghost = GameplayInput.IsGhost(manager.LocalClientId);
 
         var tutorial = TutorialCourse.Instance;
         if (tutorial != null)
         {
-            pointerWanted = true;
+            floorArrow = true;
             // The ghost's job in the tutorial is the switch; everyone else follows the course.
             if (ghost) { if (tutorial.ghostSwitch != null) Show(Kind.Use, tutorial.ghostSwitch.bounds.center + Vector3.down * 0.5f, UseColor, 1.6f); return; }
             if (LevelRules.TryGetProgressTarget(out Vector3 next)) GoTo(body, feet, next, true);
@@ -219,11 +191,13 @@ public sealed class GuideArrow : MonoBehaviour
             Show(Kind.Go, onward, GoColor, 3.2f);
     }
 
+    // Remembers what to show, where, and in what colour.
     private void Show(Kind what, Vector3 floor, Color tint, float height)
     {
         kind = what; target = floor; color = tint; markerHeight = height;
     }
 
+    // The map of walkable platforms for this body.
     private PlatformGraph Graph(Transform body)
     {
         var movement = body.GetComponent<PlayerMovement>();
@@ -246,6 +220,7 @@ public sealed class GuideArrow : MonoBehaviour
         return true;
     }
 
+    // Turns a found path into the list of points the floor arrow follows.
     private void UseRoute(PlatformGraph graph, Vector3 feet, List<PathStep> path, Vector3 goal)
     {
         route.Clear();
@@ -254,6 +229,7 @@ public sealed class GuideArrow : MonoBehaviour
         route.Add(goal);
     }
 
+    // Points the arrows at a goal. Returns false when there is no way to walk there.
     private bool GoTo(Transform body, Vector3 feet, Vector3 goal, bool evenWithoutRoute)
     {
         var graph = Graph(body);
@@ -300,23 +276,4 @@ public sealed class GuideArrow : MonoBehaviour
         new Vector3(-0.17f, 0.75f, 0), new Vector3(0.17f, 0.75f, 0), new Vector3(0.17f, 0.1f, 0), new Vector3(-0.17f, 0.1f, 0),
         new Vector3(-0.46f, 0.1f, 0), new Vector3(0.46f, 0.1f, 0), new Vector3(0, -0.5f, 0)
     }, new[] { 0, 1, 2, 0, 2, 3, 4, 5, 6 });
-
-    // A white chevron pointing up, for the on-screen pointer.
-    private static Sprite PointerSprite()
-    {
-        const int size = 64;
-        var texture = new Texture2D(size, size, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
-        var pixels = new Color32[size * size];
-        for (int y = 0; y < size; y++)
-        for (int x = 0; x < size; x++)
-        {
-            float u = Mathf.Abs(x - size * 0.5f + 0.5f) / (size * 0.5f), v = y / (float)size;
-            float top = 0.92f - u * 0.62f, bottom = top - 0.3f;
-            bool inside = v < top && v > bottom && u < 0.95f;
-            pixels[y * size + x] = inside ? new Color32(255, 255, 255, 255) : new Color32(255, 255, 255, 0);
-        }
-        texture.SetPixels32(pixels);
-        texture.Apply();
-        return Sprite.Create(texture, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f));
-    }
 }

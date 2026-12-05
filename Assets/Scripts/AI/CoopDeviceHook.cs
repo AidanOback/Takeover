@@ -7,16 +7,15 @@ using UnityEngine.SceneManagement;
 // Makes the co-op devices (CoopPlate, CoopCrank) into something the possessed-body AI can operate
 // and betray. One is added to every CoopDevice when a level loads; nothing in the scene needs setting up.
 //
-// A device can keep bridges up (any number of them), or be one of a lock's sources (CoopLatch):
-//   - Bridges. The AI plays along like a teammate: it takes a device while someone still needs what it
-//     holds up and it isn't up without that device. Bridges that need several devices at once count each
-//     of them. While letting go would drop a teammate, that is its critical moment: it lets go of the
-//     crank or walks off the plate.
-//   - Locks. It holds a free plate while the lock charges, sneaks steps off when nobody is looking, and
-//     steps off openly just before the lock would open.
+// A device keeps bridges up (any number of them). The AI plays along like a teammate: it takes a device
+// while someone still needs what it holds up and it isn't up without that device. Bridges that need
+// several devices at once count each of them. While letting go would drop a teammate, that is its
+// critical moment: it lets go of the crank or walks off the plate.
 //
-// It runs on the possessed player's machine, so it only uses what every machine knows: where the bodies
-// are, and which devices are active (Level1Course.ActiveDevices).
+// It runs on the machine of whoever owns the AI's body (the possessed player's, or the host's for a bot), so
+// it only uses what every machine knows: where the bodies are, and which devices are active
+// (Level1Course.ActiveDevices). "Me" is SabotageHook.Asker, the body that is asking.
+// A bot that was told to wait at a device uses the same hook to stand on the plate or hold the crank.
 public sealed class CoopDeviceHook : SabotageHook
 {
     private const float PlateInset = 0.1f;      // the AI stands a little inside the plate's real edge
@@ -40,12 +39,13 @@ public sealed class CoopDeviceHook : SabotageHook
     private CoopPlate plate;
     private CoopCrank crank;
     private readonly List<Span> spans = new List<Span>();
-    private CoopLatch latch;
     private bool searched;
     private Vector3 standSpot;
     private bool hasStandSpot;
     private float lastOperate = -10f, nextSend, releasedAt = -10f;
     private bool aiHolding;
+    private ulong holder = ulong.MaxValue;      // which AI body is holding the crank
+    private PlayerGameplay holderGameplay;
     private float reachableAt = -10f;
     private bool reachable;
     private Vector3 reachableFrom;
@@ -53,9 +53,11 @@ public sealed class CoopDeviceHook : SabotageHook
     private static readonly List<PlayerMovement> bodies = new List<PlayerMovement>();
     private static float bodiesAt = -1f;
 
+    // Forgets the saved list of bodies when the game restarts in the editor.
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStatics() { bodies.Clear(); bodiesAt = -1f; }
 
+    // Asks to be told whenever a scene loads.
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     private static void WatchScenes()
     {
@@ -63,6 +65,7 @@ public sealed class CoopDeviceHook : SabotageHook
         SceneManager.sceneLoaded += AddToScene;
     }
 
+    // When a level loads, adds one of these to every plate and crank in it.
     private static void AddToScene(Scene scene, LoadSceneMode mode)
     {
         foreach (var found in FindObjectsByType<CoopDevice>(FindObjectsInactive.Include))
@@ -70,6 +73,7 @@ public sealed class CoopDeviceHook : SabotageHook
                 found.gameObject.AddComponent<CoopDeviceHook>();
     }
 
+    // Finds the device this sits on and whether it is a plate or a crank.
     private void Awake()
     {
         device = GetComponent<CoopDevice>();
@@ -79,14 +83,16 @@ public sealed class CoopDeviceHook : SabotageHook
 
     private Level1Course Course => Level1Course.Instance;
 
+    // True once the level is running and this device has at least one bridge to hold up.
     private bool Ready()
     {
         var course = Course;
         if (device == null || course == null || !course.IsSpawned || course.Finished) return false;
         if (!searched) Find(course);
-        return spans.Count > 0 || latch != null;
+        return spans.Count > 0;
     }
 
+    // Looks up which bridges this device holds up and where each one starts and ends.
     private void Find(Level1Course course)
     {
         searched = true;
@@ -110,8 +116,6 @@ public sealed class CoopDeviceHook : SabotageHook
             }
             spans.Add(span);
         }
-        foreach (var other in course.devices)
-            if (other is CoopLatch candidate && candidate.HasSource(device)) { latch = candidate; break; }
     }
 
     // Distance along a bridge from its first plank (negative = not on it yet, beyond the length = across).
@@ -125,6 +129,7 @@ public sealed class CoopDeviceHook : SabotageHook
         return (offset - span.axis * Vector3.Dot(offset, span.axis)).magnitude;
     }
 
+    // Every player body in the level. The list is rebuilt once per frame at most.
     private static List<PlayerMovement> Bodies()
     {
         if (Time.time != bodiesAt)
@@ -137,7 +142,7 @@ public sealed class CoopDeviceHook : SabotageHook
         return bodies;
     }
 
-    private static ulong LocalClient => NetworkManager.Singleton != null ? NetworkManager.Singleton.LocalClientId : ulong.MaxValue;
+    private static ulong LocalClient => Asker;
 
     private bool Active => Course.IsDeviceActive(device.index);
 
@@ -146,11 +151,15 @@ public sealed class CoopDeviceHook : SabotageHook
     {
         if (plate != null)
         {
+            // A weight stone on it does the job.
+            if (Course.HasStone(device.index)) return true;
             int others = 0;
             foreach (var body in Bodies())
-                if (body.OwnerClientId != me && plate.BodyOnPlate(body.transform.position)) others++;
+                if (Team.IdOf(body) != me && plate.BodyOnPlate(body.transform.position)) others++;
             return others >= plate.Needed;
         }
+        // Another AI on this machine has it.
+        if (aiHolding && holder != me) return Active;
         // Its own release takes a moment to reach the server and come back.
         return Active && !aiHolding && Time.time - releasedAt > 1f;
     }
@@ -162,7 +171,7 @@ public sealed class CoopDeviceHook : SabotageHook
         float furthest = span.length + (span.bridge.returnTrip ? 40f : 1f);
         foreach (var body in Bodies())
         {
-            if (body.OwnerClientId == me) continue;
+            if (Team.IdOf(body) == me) continue;
             Vector3 p = body.transform.position;
             if (Lateral(span, p) > LaneHalfWidth + 2f || Mathf.Abs(p.y - 1f - span.start.y) > LevelBand) continue;
             float along = Along(span, p);
@@ -171,6 +180,7 @@ public sealed class CoopDeviceHook : SabotageHook
         return false;
     }
 
+    // Does somebody still need this bridge, and would it come down without this device?
     private bool SpanNeedsThis(Span span, ulong me)
     {
         if (span.bridge.UpWithout(device)) return false;
@@ -180,12 +190,11 @@ public sealed class CoopDeviceHook : SabotageHook
         return SomeoneNeeds(span, me);
     }
 
-    // The lock is still charging and the team is at it.
-    private bool LatchNeedsThis(ulong me)
+    // Standing here would switch off a bridge that is up (this device is one of its blockers).
+    private bool WouldSwitchOffABridge()
     {
-        if (latch == null || latch.Locked) return false;
-        foreach (var body in Bodies())
-            if (body.OwnerClientId != me && (body.transform.position - latch.transform.position).sqrMagnitude < 40f * 40f) return true;
+        foreach (var bridge in Course.bridges)
+            if (bridge != null && bridge.BlockedBy(device) && bridge.ActiveDrivers() >= bridge.Needed) return true;
         return false;
     }
 
@@ -195,11 +204,12 @@ public sealed class CoopDeviceHook : SabotageHook
         {
             if (!isActiveAndEnabled || !Ready()) return false;
             ulong me = LocalClient;
+            if (WouldSwitchOffABridge()) return false;
             // A crank someone else grabbed first.
             if (crank != null && HeldByOther(me)) return false;
             foreach (var span in spans)
                 if (SpanNeedsThis(span, me)) return true;
-            return LatchNeedsThis(me);
+            return false;
         }
     }
 
@@ -255,6 +265,7 @@ public sealed class CoopDeviceHook : SabotageHook
         }
     }
 
+    // Is there normal floor at this spot (not a device, not a kill zone) at about the plate's height?
     private bool Floor(Vector3 spot)
     {
         if (!Physics.Raycast(spot + Vector3.up * 0.8f, Vector3.down, out var hit, 1.2f, ~0, QueryTriggerInteraction.Ignore)) return false;
@@ -262,6 +273,7 @@ public sealed class CoopDeviceHook : SabotageHook
                Mathf.Abs(hit.point.y - transform.position.y) < 0.3f;
     }
 
+    // Is a body at this spot holding the device? On the plate for a plate, close enough for a crank.
     public override bool Covers(Vector3 feet)
     {
         if (plate != null)
@@ -279,19 +291,24 @@ public sealed class CoopDeviceHook : SabotageHook
     // Cranks need an explicit hold; the server keeps it while the body stays in range.
     public override void Operate(ulong aiClientId)
     {
+        if (crank != null && aiHolding && holder != aiClientId) return;    // another AI's hands are on it
         lastOperate = Time.time;
         if (crank == null || Time.time < nextSend) return;
         nextSend = Time.time + 0.5f;
         aiHolding = true;
+        holder = aiClientId;
+        holderGameplay = AskerGameplay;
         SendCrank(true);
     }
 
+    // Every frame: if the AI has stopped holding, let go of the crank.
     private void Update()
     {
         // The AI stopped holding (it left, or the possession ended): let go of the crank.
         if (aiHolding && Time.time - lastOperate > 0.6f) LetGo();
     }
 
+    // Stops holding. Remembers when, so the AI does not grab it again at once.
     private void LetGo()
     {
         aiHolding = false;
@@ -300,12 +317,11 @@ public sealed class CoopDeviceHook : SabotageHook
         if (crank != null) SendCrank(false);
     }
 
+    // Tells the host that the AI's body grabs or lets go of the crank.
     private void SendCrank(bool hold)
     {
-        var manager = NetworkManager.Singleton;
-        var body = manager != null && manager.LocalClient != null ? manager.LocalClient.PlayerObject : null;
-        var gameplay = body != null ? body.GetComponent<PlayerGameplay>() : null;
-        if (gameplay != null) gameplay.AISetCrankHold(device.index, hold);
+        if (holderGameplay != null && holderGameplay.IsSpawned) holderGameplay.AISetCrankHold(device.index, hold);
+        if (!hold) { holder = ulong.MaxValue; holderGameplay = null; }
     }
 
     // How likely letting go right now drops a teammate.
@@ -320,7 +336,8 @@ public sealed class CoopDeviceHook : SabotageHook
             if (!span.bridge.IsUp || span.bridge.UpWithout(device)) continue;
             foreach (var body in Bodies())
             {
-                if (body.OwnerClientId == aiClientId || !span.bridge.Contains(body.transform.position)) continue;
+                // (Dropping a bot gains nothing: it is only put back on the floor.)
+                if (Team.IdOf(body) == aiClientId || Team.IsBot(body) || !span.bridge.Contains(body.transform.position)) continue;
                 float along = Along(span, body.transform.position);
                 bool stranded = along > EscapeMargin && along < span.length - EscapeMargin;
                 danger = Mathf.Max(danger, stranded ? 1f : 0.45f);
@@ -329,17 +346,8 @@ public sealed class CoopDeviceHook : SabotageHook
         return danger;
     }
 
-    // A lock: stepping off only costs the team while it is charging, and more the fuller it is.
-    private float LatchValue => latch != null && latch.Charging ? latch.Charge : 0f;
-
-    public override float QuietSabotageValue(ulong aiClientId) => plate != null ? LatchValue : 0f;
-
-    public override bool IsCriticalMoment(ulong aiClientId, float aggression) =>
-        base.IsCriticalMoment(aiClientId, aggression) || (plate != null && LatchValue >= Mathf.Lerp(0.92f, 0.75f, aggression));
-
     // Plates: walk off. Cranks: let go.
     public override bool ReleasedByWalkingAway => plate != null;
-    // Nobody dies when a lock loses its charge, so the AI comes back as if it slipped.
-    public override bool ReturnAfterRelease => latch != null && LatchValue > 0f && DangerIfReleased(LocalClient) <= 0f;
-    public override void Sabotage(ulong aiClientId) => LetGo();
+    // The AI's dirty trick with this device: it lets go.
+    public override void Sabotage(ulong aiClientId) { if (holder == aiClientId || !aiHolding) LetGo(); }
 }

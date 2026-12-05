@@ -6,8 +6,10 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
+// Builds the tutorial's platforms and plates in the lobby scene.
 public static class TutorialCourseBuilder
 {
+    // Menu item: builds the tutorial course.
     [MenuItem("Takeover/Build tutorial course")]
     public static void Build()
     {
@@ -77,6 +79,7 @@ public static class TutorialCourseBuilder
         EditorSceneManager.MarkSceneDirty(scene); EditorSceneManager.SaveScene(scene); AssetDatabase.SaveAssets();
         Selection.activeGameObject = root;
     }
+    // Makes a material of one colour, or loads the one made earlier.
     private static Material Material(string name, Color color, bool emissive = false)
     {
         string path = "Assets/Materials/Tutorial/" + name + ".mat";
@@ -91,6 +94,7 @@ public static class TutorialCourseBuilder
         if (emissive) { mat.EnableKeyword("_EMISSION"); mat.SetColor("_EmissionColor", color * 0.7f); }
         EditorUtility.SetDirty(mat); return mat;
     }
+    // Makes a box.
     private static GameObject Box(string name, Transform parent, Vector3 position, Vector3 scale, Material material, bool solid = true)
     {
         var go = GameObject.CreatePrimitive(PrimitiveType.Cube); go.name = name; go.transform.SetParent(parent, false);
@@ -98,19 +102,23 @@ public static class TutorialCourseBuilder
         if (!solid) UnityEngine.Object.DestroyImmediate(go.GetComponent<Collider>());
         return go;
     }
+    // Makes a platform whose top is at a given height.
     private static GameObject Platform(string name, Transform parent, float x, float z, float top, float width, float length, Material deck)
     {
         return Box(name, parent, new Vector3(x, top - 0.3f, z), new Vector3(width, 0.6f, length), deck);
     }
+    // Makes an empty marker at a position.
     private static Transform Marker(string name, Transform parent, Vector3 position)
     {
         var go = new GameObject(name); go.transform.SetParent(parent, false); go.transform.position = position; return go.transform;
     }
+    // Makes an invisible area that notices players walking into it.
     private static BoxCollider Area(string name, Transform parent, Vector3 position, Vector3 size)
     {
         var go = new GameObject(name); go.transform.SetParent(parent, false); go.transform.position = position;
         var collider = go.AddComponent<BoxCollider>(); collider.isTrigger = true; collider.size = size; return collider;
     }
+    // Menu item: takes the tutorial course back out of the scene.
     [MenuItem("Takeover/Simplify tutorial visuals")]
     public static void MakePlain()
     {

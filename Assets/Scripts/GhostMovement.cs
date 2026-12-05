@@ -1,6 +1,7 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
 
+// Flying around as a ghost while the AI has your body. Same keys as walking, plus up and down.
 public class GhostMovement : MonoBehaviour
 {
     [Header("References")]
@@ -17,6 +18,7 @@ public class GhostMovement : MonoBehaviour
     private bool ghostEnabled;
     private float nextIgnoreBodies;
 
+    // Finds the ghost's parts and starts with the ghost switched off.
     private void Awake()
     {
         if (controller == null)
@@ -31,6 +33,7 @@ public class GhostMovement : MonoBehaviour
             ghostCamera.enabled = false;
     }
 
+    // Every frame while you are a ghost: fly and look around.
     private void Update()
     {
         if (!ghostEnabled)
@@ -62,6 +65,7 @@ public class GhostMovement : MonoBehaviour
         }
     }
 
+    // Switches the ghost on or off.
     public void SetGhostEnabled(bool enabled)
     {
         ghostEnabled = enabled;
@@ -82,29 +86,17 @@ public class GhostMovement : MonoBehaviour
         }
     }
 
+    // Flies in the direction of the keys held.
     private void HandleMovement()
     {
-        if (Keyboard.current == null)
-            return;
+        // The same movement keys as the body. Jump flies up; "fly down" has a key of its own.
+        Vector2 keys = GameKeys.Move;
+        Vector3 movement = transform.forward * keys.y + transform.right * keys.x;
 
-        Vector3 movement = Vector3.zero;
-
-        if (Keyboard.current.wKey.isPressed)
-            movement += transform.forward;
-
-        if (Keyboard.current.sKey.isPressed)
-            movement -= transform.forward;
-
-        if (Keyboard.current.dKey.isPressed)
-            movement += transform.right;
-
-        if (Keyboard.current.aKey.isPressed)
-            movement -= transform.right;
-
-        if (Keyboard.current.spaceKey.isPressed)
+        if (GameKeys.Held(GameKeys.Action.Jump))
             movement += Vector3.up;
 
-        if (Keyboard.current.leftCtrlKey.isPressed)
+        if (GameKeys.Held(GameKeys.Action.FlyDown))
             movement -= Vector3.up;
 
         movement.Normalize();
@@ -114,6 +106,7 @@ public class GhostMovement : MonoBehaviour
         );
     }
 
+    // Turns the ghost's view with the mouse.
     private void HandleLook()
     {
         if (Mouse.current == null || ghostCamera == null)
@@ -122,10 +115,12 @@ public class GhostMovement : MonoBehaviour
         Vector2 mouseDelta = Mouse.current.delta.ReadValue();
 
         float yaw =
-            mouseDelta.x * mouseSensitivity;
+            mouseDelta.x * mouseSensitivity * GameSettings.Sensitivity;
 
         float lookPitch =
-            mouseDelta.y * mouseSensitivity;
+            mouseDelta.y * mouseSensitivity * GameSettings.Sensitivity * GameSettings.LookY;
+
+        if (!Mathf.Approximately(ghostCamera.fieldOfView, GameSettings.Fov)) ghostCamera.fieldOfView = GameSettings.Fov;
 
         transform.Rotate(Vector3.up * yaw);
 

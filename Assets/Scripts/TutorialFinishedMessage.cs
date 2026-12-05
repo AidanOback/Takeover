@@ -1,19 +1,12 @@
 using UnityEngine;
-using UnityEngine.UI;
 
+// Shows "TUTORIAL FINISHED" for a few seconds, then removes itself.
 public sealed class TutorialFinishedMessage : MonoBehaviour
 {
+    // Shows the message and sets the timer to remove it.
     private void Start()
     {
-        var canvas = gameObject.AddComponent<Canvas>(); canvas.renderMode = RenderMode.ScreenSpaceOverlay; canvas.sortingOrder = 200;
-        var scale = gameObject.AddComponent<CanvasScaler>(); scale.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize; scale.referenceResolution = new Vector2(1280, 720);
-        var label = new GameObject("tutorial finished", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
-        label.transform.SetParent(transform, false);
-        var text = label.GetComponent<Text>(); text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        text.text = "tutorial finished"; text.fontSize = 44; text.alignment = TextAnchor.MiddleCenter;
-        text.color = new Color(0.3f, 1f, 0.6f); text.raycastTarget = false;
-        text.rectTransform.anchorMin = text.rectTransform.anchorMax = new Vector2(0.5f, 0.7f);
-        text.rectTransform.sizeDelta = new Vector2(700, 90);
+        GameHud.Big("TUTORIAL FINISHED", new Color(0.3f, 1f, 0.6f), 6f);
         Destroy(gameObject, 6f);
     }
 }

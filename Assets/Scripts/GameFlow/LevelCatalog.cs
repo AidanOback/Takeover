@@ -10,21 +10,24 @@ public static class LevelCatalog
     {
         public readonly string scene, title, summary;
         public readonly int players;        // how many players it was built for
-        public Entry(string scene, string title, string summary, int players)
-        { this.scene = scene; this.title = title; this.summary = summary; this.players = players; }
+        public readonly int minPlayers;     // the fewest who can finish it
+        // One level: its scene, the name and blurb shown in menus, and how many players it is built for.
+        public Entry(string scene, string title, string summary, int players, int minPlayers)
+        { this.scene = scene; this.title = title; this.summary = summary; this.players = players; this.minPlayers = minPlayers; }
         public bool Installed => Application.CanStreamedLevelBeLoaded(scene);
         public string PlayersText => players <= 1 ? "any team size" : players + "+ players";
     }
 
     public const string LobbyScene = "Lobby";
 
+    // Every level after the tutorial is built for three or more, so nobody can tell who is possessed by counting.
+    // Skyline can still be finished by two (a weight stone stands in for the third); the others need all four.
     public static readonly Entry[] Levels =
     {
-        new Entry(GameSession.LobbyScene, "TUTORIAL", "Learn how possession works, and how to take your body back.", 1),
-        new Entry("Level1", "LEVEL 1  •  THE CALDERA", "Lava hops, a crank bridge and a cube gate.", 2),
-        new Entry("Level2", "LEVEL 2  •  SKYLINE", "Parkour in the clouds: timed bridges, twin towers and two keys.", 2),
-        new Entry("Level3", "LEVEL 3  •  THE VAULT", "Puzzle rooms that take the whole team: weigh in, hold the corners, call the code.", 4),
-        new Entry("Level4", "LEVEL 4  •  THE FOUNDRY", "Split up, cross each other's wires and run cubes through the furnace.", 4),
+        new Entry(GameSession.LobbyScene, "TUTORIAL", "Learn how possession works, and how to take your body back.", 1, 1),
+        new Entry("Skyline", "LEVEL 1  •  SKYLINE", "Parkour in the clouds for three. Two can make it, with a weight stone.", 3, 2),
+        new Entry("Vault", "LEVEL 2  •  THE VAULT", "One big room, three keys and no path to follow. It takes everyone.", 4, 4),
+        new Entry("Foundry", "LEVEL 3  •  THE FOUNDRY", "Split up, cross each other's wires and run cubes through the furnace.", 4, 4),
     };
 
     // What the lobby offers next (the level after the one just played). Host only.
@@ -35,6 +38,7 @@ public static class LevelCatalog
 
     public static bool HasLobby => Application.CanStreamedLevelBeLoaded(LobbyScene);
 
+    // Where a scene sits in the list of levels, or -1 if it is not a level.
     public static int IndexOf(string scene)
     {
         for (int i = 0; i < Levels.Length; i++) if (Levels[i].scene == scene) return i;
@@ -50,6 +54,7 @@ public static class LevelCatalog
         return null;
     }
 
+    // The name to show for a scene.
     public static string TitleOf(string scene)
     {
         int index = IndexOf(scene);

@@ -11,8 +11,7 @@ public sealed class CoopCrank : CoopDevice
     private bool shownActive = true;
     private bool started;
 
-    public override bool HeldByStanding => false;
-
+    // Is this body close enough to hold the crank?
     public bool InRange(Vector3 body)
     {
         Vector3 delta = body - transform.position;
@@ -21,7 +20,8 @@ public sealed class CoopCrank : CoopDevice
         return delta.magnitude <= operateRange && vertical < 2.5f;
     }
 
-    public override bool ServerSetHeld(ulong clientId, bool held)
+    // Server: a player grabs the crank or lets go. Grabbing only works from close by.
+    public bool ServerSetHeld(ulong clientId, bool held)
     {
         if (!held) { holders.Remove(clientId); return true; }
         var body = Level1Course.BodyOf(clientId);
@@ -30,6 +30,7 @@ public sealed class CoopCrank : CoopDevice
         return true;
     }
 
+    // Server: anyone who walked away from the crank stops holding it.
     public override void ServerTick(List<KeyValuePair<ulong, Vector3>> bodies)
     {
         for (int i = holders.Count - 1; i >= 0; i--)
@@ -41,18 +42,28 @@ public sealed class CoopCrank : CoopDevice
         }
     }
 
+    // Shows the crank as on or off: glow colour and the key hint above it.
     public override void ShowActive(bool value)
     {
         active = value;
         if (shownActive == value) return;
         shownActive = value;
         if (glow != null) glow.sharedMaterial = RuntimeArt.Glow(value ? activeColor : idleColor, value ? 3f : 1.6f);
-        if (label != null) label.SetText(value ? "" : "E", Color.white);
+        if (label != null) label.SetText(value ? "" : GameKeys.Name(GameKeys.Action.Use), Color.white);
         if (started) Sfx.Play(Sfx.Id.Click, transform.position, 0.7f);
     }
 
+    // Makes sure the crank looks right when the level starts.
     private void Start() { shownActive = !active; ShowActive(active); started = true; }
 
+    // The sign names the "use" key, which can be changed in Settings while the level is running.
+    private void OnEnable() { GameKeys.Changed += RewriteLabel; }
+    // Stop listening for key changes when the crank is switched off.
+    private void OnDisable() { GameKeys.Changed -= RewriteLabel; }
+    // Writes the "use" key above the crank (nothing while it is being held).
+    private void RewriteLabel() { if (label != null) label.SetText(active ? "" : GameKeys.Name(GameKeys.Action.Use), Color.white); }
+
+    // Spins the handle while the crank is held.
     private void Update()
     {
         if (handle != null && active) handle.Rotate(Vector3.up, 220f * Time.deltaTime, Space.Self);

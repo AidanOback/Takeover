@@ -18,6 +18,7 @@ public static class GameplayInput
         }
     }
     public static bool LookFrozen => MovementFrozen && PossessionManager.Instance.CountdownRemaining <= LookFreezeSeconds;
+    // Is this player out of their body right now (their body is possessed)?
     public static bool IsGhost(ulong owner)
     {
         var manager = PossessionManager.Instance;

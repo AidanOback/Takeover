@@ -9,25 +9,30 @@ using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
-// Builds the lobby (waiting room + level selector) and Levels 2-4, and moves the PossessionManager out of the
-// boot scene into a prefab the host spawns, so players who join while the host is in the lobby still get it.
-// Re-runnable: every scene it builds is made from scratch each time.
-//   Takeover > Levels > Build everything (lobby + levels 2-4)
+// Builds the lobby (waiting room) and the three levels (Skyline, The Vault, The Foundry), and moves the
+// PossessionManager out of the boot scene into a prefab the host spawns, so players who join while the host is in
+// the lobby still get it. Re-runnable: every scene it builds is made from scratch each time.
+//   Takeover > Levels > Build everything (lobby + levels)
 // This file is the kit (materials, platforms, devices) and the lobby. The levels are in LevelPackBuilder.Levels.cs.
 public static partial class LevelPackBuilder
 {
     private const string BootPath = "Assets/Scenes/SampleScene.unity";
     private const string TitlePath = "Assets/Scenes/Title.unity";
     private const string LobbyPath = "Assets/Scenes/Lobby.unity";
-    private const string Level1Path = "Assets/Scenes/Level1.unity";
-    private const string Level2Path = "Assets/Scenes/Level2.unity";
-    private const string Level3Path = "Assets/Scenes/Level3.unity";
-    private const string Level4Path = "Assets/Scenes/Level4.unity";
+    private const string SkylinePath = "Assets/Scenes/Skyline.unity";
+    private const string VaultPath = "Assets/Scenes/Vault.unity";
+    private const string FoundryPath = "Assets/Scenes/Foundry.unity";
+    // Scenes that are no longer in the game. The Caldera (Level1) stays on disk; the others were renamed.
+    private static readonly string[] RetiredPaths =
+    {
+        "Assets/Scenes/Level1.unity", "Assets/Scenes/Level2.unity", "Assets/Scenes/Level3.unity", "Assets/Scenes/Level4.unity",
+    };
     private const string MatRoot = "Assets/Materials/Levels";
     private const string ItemFolder = "Assets/Prefabs/Items/";
     private const string ManagerPrefabPath = "Assets/Prefabs/PossessionManager.prefab";
     private const string NetworkPrefabsPath = "Assets/DefaultNetworkPrefabs.asset";
 
+    // The look of one level: its folder of materials and the materials themselves.
     private sealed class Theme
     {
         public string name;
@@ -43,30 +48,37 @@ public static partial class LevelPackBuilder
     private static readonly List<CoopBridge> bridges = new List<CoopBridge>();
     private static readonly List<Checkpoint> checkpoints = new List<Checkpoint>();
     private static readonly List<CubeSocket> sockets = new List<CubeSocket>();
+    private static readonly List<Transform> stoneSpots = new List<Transform>();
+    private static readonly Transform[] keyHomes = new Transform[3];
     // NaN: platforms are floating slabs. Otherwise they are columns that go down to this height.
     private static float pillarBottom = float.NaN;
 
     // ------------------------------------------------------------------ menu
-    [MenuItem("Takeover/Levels/Build everything (lobby + levels 2-4)", priority = 0)]
+    [MenuItem("Takeover/Levels/Build everything (lobby + levels)", priority = 0)]
     public static void BuildEverythingMenu()
     {
         if (!Ready()) return;
         BuildEverything();
-        EditorUtility.DisplayDialog("Takeover", "Built the lobby and Levels 2, 3 and 4.\n\nTo play: open Title and press Play, then Host.", "OK");
+        EditorUtility.DisplayDialog("Takeover", "Built the lobby, Skyline, The Vault and The Foundry.\n\nTo play: open Title and press Play, then Host.", "OK");
     }
 
+    // Menu item: rebuilds the waiting room.
     [MenuItem("Takeover/Levels/Rebuild lobby", priority = 20)]
     public static void RebuildLobbyMenu() { if (Ready()) { BuildLobby(); UpdateBuildSettings(); AssetDatabase.SaveAssets(); } }
 
-    [MenuItem("Takeover/Levels/Rebuild Level 2 (Skyline)", priority = 21)]
-    public static void RebuildLevel2Menu() { if (Ready()) { BuildLevel2(); UpdateBuildSettings(); AssetDatabase.SaveAssets(); } }
+    // Menu item: rebuilds Skyline.
+    [MenuItem("Takeover/Levels/Rebuild Level 1 (Skyline)", priority = 21)]
+    public static void RebuildSkylineMenu() { if (Ready()) { BuildSkyline(); UpdateBuildSettings(); AssetDatabase.SaveAssets(); } }
 
-    [MenuItem("Takeover/Levels/Rebuild Level 3 (The Vault)", priority = 22)]
-    public static void RebuildLevel3Menu() { if (Ready()) { BuildLevel3(); UpdateBuildSettings(); AssetDatabase.SaveAssets(); } }
+    // Menu item: rebuilds the Vault.
+    [MenuItem("Takeover/Levels/Rebuild Level 2 (The Vault)", priority = 22)]
+    public static void RebuildVaultMenu() { if (Ready()) { BuildVault(); UpdateBuildSettings(); AssetDatabase.SaveAssets(); } }
 
-    [MenuItem("Takeover/Levels/Rebuild Level 4 (The Foundry)", priority = 23)]
-    public static void RebuildLevel4Menu() { if (Ready()) { BuildLevel4(); UpdateBuildSettings(); AssetDatabase.SaveAssets(); } }
+    // Menu item: rebuilds the Foundry.
+    [MenuItem("Takeover/Levels/Rebuild Level 3 (The Foundry)", priority = 23)]
+    public static void RebuildFoundryMenu() { if (Ready()) { BuildFoundry(); UpdateBuildSettings(); AssetDatabase.SaveAssets(); } }
 
+    // Menu item: sets up the scene that holds the network manager.
     [MenuItem("Takeover/Levels/Set up the session (spawned PossessionManager)", priority = 40)]
     public static void SetUpSessionMenu() { if (Ready()) { SetUpSession(); AssetDatabase.SaveAssets(); } }
 
@@ -75,13 +87,14 @@ public static partial class LevelPackBuilder
     {
         SetUpSession();
         BuildLobby();
-        BuildLevel2();
-        BuildLevel3();
-        BuildLevel4();
+        BuildSkyline();
+        BuildVault();
+        BuildFoundry();
         UpdateBuildSettings();
         AssetDatabase.SaveAssets();
     }
 
+    // Checks it is safe to build: not in Play Mode, and open scenes are saved.
     private static bool Ready()
     {
         if (Application.isPlaying) { EditorUtility.DisplayDialog("Takeover", "Stop Play Mode first.", "OK"); return false; }
@@ -90,11 +103,12 @@ public static partial class LevelPackBuilder
         return EditorSceneManager.SaveModifiedScenesIfUserWantsTo(open);
     }
 
+    // Puts the scenes in the build list in the right order.
     public static void UpdateBuildSettings()
     {
-        string[] ordered = { TitlePath, BootPath, LobbyPath, Level1Path, Level2Path, Level3Path, Level4Path };
+        string[] ordered = { TitlePath, BootPath, LobbyPath, SkylinePath, VaultPath, FoundryPath };
         var scenes = ordered.Where(p => AssetDatabase.LoadAssetAtPath<SceneAsset>(p) != null).Select(p => new EditorBuildSettingsScene(p, true)).ToList();
-        scenes.AddRange(EditorBuildSettings.scenes.Where(s => !ordered.Contains(s.path)));
+        scenes.AddRange(EditorBuildSettings.scenes.Where(s => !ordered.Contains(s.path) && !RetiredPaths.Contains(s.path)));
         EditorBuildSettings.scenes = scenes.ToArray();
     }
 
@@ -151,7 +165,8 @@ public static partial class LevelPackBuilder
         scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         EditorSceneManager.SaveScene(scene, LobbyPath);
         T = t; pillarBottom = float.NaN;
-        devices.Clear(); bridges.Clear(); checkpoints.Clear(); sockets.Clear();
+        devices.Clear(); bridges.Clear(); checkpoints.Clear(); sockets.Clear(); stoneSpots.Clear();
+        for (int i = 0; i < keyHomes.Length; i++) keyHomes[i] = null;
         course = null;
 
         Atmosphere(new Color(0.09f, 0.09f, 0.19f), 35, 150, new Color(0.38f, 0.40f, 0.62f), new Color(0.30f, 0.26f, 0.40f), new Color(0.16f, 0.13f, 0.2f));
@@ -245,6 +260,9 @@ public static partial class LevelPackBuilder
                 }
                 buttonSo.ApplyModifiedPropertiesWithoutUndo();
             }
+            // The same editor as a prefab, so Settings > Character can open it in any level (FaceEditing).
+            EnsureFolder("Assets/Resources");
+            PrefabUtility.SaveAsPrefabAsset(canvasGo, "Assets/Resources/FaceEditorCanvas.prefab");
             Box("Station plinth", geo, V(-9.5f, 0.02f, -3), V(3, 0.04f, 3), T.trim, false);
             Sign(signs, V(-9.5f, 2.4f, -3), "FACE EDITOR", 0.1f, new Color(0.7f, 0.9f, 1f));
             PointLight(scenery, V(-9.5f, 3, -3), new Color(0.5f, 0.8f, 1f), 9, 1.6f);
@@ -290,7 +308,8 @@ public static partial class LevelPackBuilder
         // Saved before anything is added: objects in a scene with a file get stable network ids.
         EditorSceneManager.SaveScene(scene, path);
         T = theme; pillarBottom = pillarsDownTo;
-        devices.Clear(); bridges.Clear(); checkpoints.Clear(); sockets.Clear();
+        devices.Clear(); bridges.Clear(); checkpoints.Clear(); sockets.Clear(); stoneSpots.Clear();
+        for (int i = 0; i < keyHomes.Length; i++) keyHomes[i] = null;
 
         var rootGo = new GameObject(label + " Course");
         rootGo.AddComponent<NetworkObject>();
@@ -302,12 +321,25 @@ public static partial class LevelPackBuilder
         items = new GameObject(label + " Items").transform;
     }
 
+    // Finishes a level: hands the lists of devices, bridges and so on to the level script and saves the scene.
     private static void End(string path)
     {
         course.devices = devices.ToArray();
         course.bridges = bridges.ToArray();
         course.sockets = sockets.ToArray();
         course.checkpoints = checkpoints.ToArray();
+        if (stoneSpots.Count > 0)
+        {
+            course.weightStonePrefab = AssetDatabase.LoadAssetAtPath<CubePickup>(ItemFolder + "WeightStone.prefab");
+            course.stoneSpawnPoints = stoneSpots.ToArray();
+            course.stoneSpawnChance = 1f;   // always there: these levels are built around having it
+            if (course.weightStonePrefab == null) Debug.LogError("Missing item prefab WeightStone");
+        }
+        if (keyHomes.Any(home => home != null))
+        {
+            course.keyFragmentPrefabs = Enumerable.Range(1, 3).Select(k => AssetDatabase.LoadAssetAtPath<CubePickup>(ItemFolder + "KeyFragment" + k + ".prefab")).ToArray();
+            course.keyFragmentHomes = keyHomes.ToArray();
+        }
         if (devices.Count > 32) throw new InvalidOperationException(path + " has more than 32 devices.");
         EditorUtility.SetDirty(course);
         EditorSceneManager.MarkSceneDirty(scene);
@@ -330,6 +362,7 @@ public static partial class LevelPackBuilder
         }
     }
 
+    // Sets a level's fog and the colour of its sky light.
     private static void Atmosphere(Color fog, float fogStart, float fogEnd, Color sky, Color equator, Color ground)
     {
         RenderSettings.fog = true; RenderSettings.fogMode = FogMode.Linear;
@@ -382,6 +415,7 @@ public static partial class LevelPackBuilder
         return mat;
     }
 
+    // Makes a see-through material.
     private static Material Glass(Theme theme, string name, Color color)
     {
         var mat = Mat(theme, name, color, 0, 0.9f);
@@ -397,6 +431,7 @@ public static partial class LevelPackBuilder
         return mat;
     }
 
+    // Creates a folder if it is not there yet.
     private static void EnsureFolder(string path)
     {
         if (AssetDatabase.IsValidFolder(path)) return;
@@ -408,11 +443,13 @@ public static partial class LevelPackBuilder
     // ------------------------------------------------------------------ pieces
     private static Vector3 V(float x, float y, float z) => new Vector3(x, y, z);
 
+    // Makes an empty object to keep related things together.
     private static Transform Group(string name, Transform parent)
     {
         var go = new GameObject(name); go.transform.SetParent(parent, false); return go.transform;
     }
 
+    // Makes a simple shape (cube, sphere and so on) as a child of something.
     private static GameObject Prim(PrimitiveType type, Transform parent, Vector3 localPosition, Vector3 scale, Material mat, bool collider)
     {
         var go = GameObject.CreatePrimitive(type);
@@ -423,6 +460,7 @@ public static partial class LevelPackBuilder
         return go;
     }
 
+    // Makes a box with a given centre and size.
     private static GameObject Box(string name, Transform parent, Vector3 center, Vector3 size, Material mat, bool collider = true)
     {
         var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -472,6 +510,7 @@ public static partial class LevelPackBuilder
         return go;
     }
 
+    // Makes a platform that slides back and forth.
     private static void Mover(string name, Vector3 top, float width, float length, Vector3 travel, float period, float phase = 0f)
     {
         var slab = Box(name, root, top + Vector3.down * 0.3f, V(width, 0.6f, length), T.mover);
@@ -480,6 +519,7 @@ public static partial class LevelPackBuilder
         Prim(PrimitiveType.Cube, slab.transform, V(0, -0.55f, 0), V(0.7f, 0.15f, 0.7f), T.glow, false).name = "Glow";
     }
 
+    // Makes the eight places players can appear at.
     private static void Spawns(Vector3 floor)
     {
         for (int i = 0; i < 8; i++)
@@ -516,6 +556,7 @@ public static partial class LevelPackBuilder
         return cp;
     }
 
+    // Makes a crank.
     private static CoopCrank Crank(string name, Vector3 floor)
     {
         var go = new GameObject(name);
@@ -537,6 +578,7 @@ public static partial class LevelPackBuilder
         return crank;
     }
 
+    // Makes a pressure plate.
     private static CoopPlate Plate(string name, Vector3 floor, float width = 2.4f, float length = 2.4f, Color? colour = null)
     {
         var go = new GameObject(name);
@@ -565,6 +607,7 @@ public static partial class LevelPackBuilder
         return plate;
     }
 
+    // Makes a bridge out of planks and links it to the devices that hold it up.
     private static CoopBridge Bridge(string name, CoopDevice[] drivers, (Vector3 top, Vector3 size)[] pieces, int required = 1, bool returnTrip = false)
     {
         var go = new GameObject(name);
@@ -588,6 +631,7 @@ public static partial class LevelPackBuilder
             (V(x, float.IsNaN(y1) ? y : Mathf.Lerp(y, y1, (i + 1f) / (count + 1f)), z0 + step * (i + 0.5f)), V(width, 0.35f, Mathf.Abs(step)))).ToArray();
     }
 
+    // A row of planks along the x axis, evenly spaced. Give y1 to make it climb like stairs.
     private static (Vector3, Vector3)[] LineX(float z, float y, float x0, float x1, int count, float width, float y1 = float.NaN)
     {
         float step = (x1 - x0) / count;
@@ -595,69 +639,13 @@ public static partial class LevelPackBuilder
             (V(x0 + step * (i + 0.5f), float.IsNaN(y1) ? y : Mathf.Lerp(y, y1, (i + 1f) / (count + 1f)), z), V(Mathf.Abs(step), 0.35f, width))).ToArray();
     }
 
-    // Charges while its sources are all held, then stays on. Use it as a bridge's driver.
-    private static CoopLatch Latch(string name, Vector3 floor, CoopDevice[] sources, float chargeSeconds, string idleText)
-    {
-        var go = new GameObject(name);
-        go.transform.SetParent(devs, false);
-        go.transform.position = floor;
-        var latch = go.AddComponent<CoopLatch>();
-        latch.displayName = name; latch.sources = sources; latch.chargeSeconds = chargeSeconds; latch.idleText = idleText;
-        Prim(PrimitiveType.Cube, go.transform, V(0, 0.15f, 0), V(1.8f, 0.3f, 1f), T.dark, true).name = "Base";
-        Prim(PrimitiveType.Cube, go.transform, V(-0.6f, 1.6f, 0), V(0.14f, 2.9f, 0.14f), T.dark, false).name = "Post";
-        Prim(PrimitiveType.Cube, go.transform, V(0.6f, 1.6f, 0), V(0.14f, 2.9f, 0.14f), T.dark, false).name = "Post";
-        var gauge = new GameObject("Gauge"); gauge.transform.SetParent(go.transform, false);
-        gauge.transform.localPosition = V(0, 0.3f, 0); gauge.transform.localScale = V(1, 2.7f, 1);
-        var fill = new GameObject("Fill"); fill.transform.SetParent(gauge.transform, false);
-        fill.transform.localScale = V(1, 0.001f, 1);
-        Prim(PrimitiveType.Cube, fill.transform, V(0, 0.5f, 0), V(0.95f, 1f, 0.1f), T.finish, false).name = "Bar";
-        latch.fill = fill.transform;
-        var orb = Prim(PrimitiveType.Sphere, go.transform, V(0, 3.4f, 0), V(0.65f, 0.65f, 0.65f), T.glow, false);
-        orb.name = "Orb";
-        latch.glow = orb.GetComponent<Renderer>();
-        latch.label = Sign(go.transform, floor + Vector3.up * 4.3f, idleText, 0.1f, null, 34);
-        devices.Add(latch);
-        return latch;
-    }
-
-    // Opens for good when its plates are stepped on in a random order. `lamps` are where the order is shown.
-    private static CoopSequence Sequence(string name, Vector3 floor, CoopPlate[] inputs, int length, float stepTimeout, Vector3[] lamps)
-    {
-        var go = new GameObject(name);
-        go.transform.SetParent(devs, false);
-        go.transform.position = floor;
-        var sequence = go.AddComponent<CoopSequence>();
-        sequence.displayName = name; sequence.inputs = inputs; sequence.length = length; sequence.stepTimeout = stepTimeout;
-        Prim(PrimitiveType.Cube, go.transform, V(0, 0.5f, 0), V(0.6f + length * 0.6f, 1f, 0.6f), T.dark, true).name = "Console";
-        sequence.progressLamps = new Renderer[length];
-        for (int i = 0; i < length; i++)
-        {
-            var lamp = Prim(PrimitiveType.Sphere, go.transform, V((i - (length - 1) / 2f) * 0.6f, 1.25f, 0), V(0.42f, 0.42f, 0.42f), T.dark, false);
-            lamp.name = "Progress lamp " + (i + 1);
-            sequence.progressLamps[i] = lamp.GetComponent<Renderer>();
-        }
-        sequence.orderLamps = new Renderer[lamps.Length];
-        for (int i = 0; i < lamps.Length; i++)
-        {
-            var lamp = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            lamp.name = "Order lamp " + (i + 1);
-            lamp.transform.SetParent(go.transform, false);
-            lamp.transform.position = lamps[i]; lamp.transform.localScale = Vector3.one * 0.85f;
-            Object.DestroyImmediate(lamp.GetComponent<Collider>());
-            lamp.GetComponent<Renderer>().sharedMaterial = T.dark;
-            sequence.orderLamps[i] = lamp.GetComponent<Renderer>();
-            Sign(go.transform, lamps[i] + Vector3.up * 0.95f, (i + 1).ToString(), 0.14f);
-        }
-        sequence.label = Sign(go.transform, floor + Vector3.up * 2.5f, "", 0.13f, null, 34);
-        devices.Insert(0, sequence);   // its progress is stored with the first devices
-        return sequence;
-    }
-
-    private static CubeSocket Socket(string name, Vector3 floor, byte item)
+    // group 0 = the cube gate, group 1 = the vault door (key fragments).
+    private static CubeSocket Socket(string name, Vector3 floor, byte item, int group = 0)
     {
         var go = Box(name, devs, floor + Vector3.up * 0.5f, V(0.9f, 1f, 0.9f), T.pedestal);
         var socket = go.AddComponent<CubeSocket>();
         socket.requiredItem = item;
+        socket.group = group;
         socket.target = go.GetComponent<Collider>();
         var indicator = Prim(PrimitiveType.Cube, go.transform, V(0, 0.62f, 0), V(0.45f, 0.2f, 0.45f), T.glow, false);
         indicator.name = "Colour indicator";
@@ -679,6 +667,7 @@ public static partial class LevelPackBuilder
         course.gate = Box("Gate", root, V(0, y + 2.25f, z), V(opening, 4.5f, 0.8f), T.dark).transform;
     }
 
+    // Makes the finish pad and its beacon.
     private static void Finish(Vector3 top, float beaconZ)
     {
         Box("Finish pad", geo, top + Vector3.up * 0.1f, V(5, 0.2f, 5), T.finish);
@@ -690,6 +679,62 @@ public static partial class LevelPackBuilder
         PointLight(root, top + Vector3.up * 3.5f, new Color(0.3f, 1f, 0.5f), 18, 3);
     }
 
+    // A weight stone lies here when the level starts. Left on a pressure plate, it holds the plate down.
+    private static void Stone(Vector3 floor)
+    {
+        var spot = new GameObject("Stone spawn " + (stoneSpots.Count + 1)).transform;
+        spot.SetParent(root, false);
+        spot.position = floor + Vector3.up * 0.35f;
+        stoneSpots.Add(spot);
+    }
+
+    // Key fragment `number` (1-3) lies here, and comes back here if it is ever lost.
+    private static void Key(int number, Vector3 floor)
+    {
+        var home = new GameObject("Key fragment " + number + " home").transform;
+        home.SetParent(root, false);
+        home.position = floor + Vector3.up * 0.9f;
+        keyHomes[number - 1] = home;
+        Pickup("KeyFragment" + number, home.position);
+    }
+
+    // A row of lamps at the foot of a bridge: one for every device it needs, and one under a red cross for
+    // every device that switches it off. Each lamp is the colour of its plate and lights up while that plate is held.
+    private static void Board(string name, Vector3 floor, bool alongX, CoopBridge bridge)
+    {
+        var needs = bridge.drivers.Where(d => d != null).Distinct().ToList();
+        var stops = (bridge.blockers ?? new CoopDevice[0]).Where(d => d != null).ToList();
+        int count = needs.Count + stops.Count;
+        float length = count * 0.62f + 0.3f + (stops.Count > 0 ? 0.3f : 0f);
+        var go = new GameObject(name);
+        go.transform.SetParent(signs, false);
+        go.transform.position = floor;
+        go.transform.rotation = alongX ? Quaternion.identity : Quaternion.Euler(0, 90, 0);
+        Prim(PrimitiveType.Cube, go.transform, V(0, 0.45f, 0), V(length, 0.9f, 0.7f), T.dark, true).name = "Plinth";
+        float x = -length / 2f + 0.46f;
+        for (int i = 0; i < count; i++)
+        {
+            bool stop = i >= needs.Count;
+            if (stop && i == needs.Count) x += 0.3f;
+            var device = stop ? stops[i - needs.Count] : needs[i];
+            var cube = Prim(PrimitiveType.Cube, go.transform, V(x, 1.1f, 0), V(0.42f, 0.42f, 0.42f), T.dark, false);
+            cube.name = "Lamp " + device.displayName;
+            var lamp = cube.AddComponent<DeviceLamp>();
+            lamp.device = device; lamp.lamp = cube.GetComponent<Renderer>();
+            lamp.color = device is CoopPlate plate ? plate.activeColor : device is CoopCrank crank ? crank.activeColor : Color.white;
+            cube.GetComponent<Renderer>().sharedMaterial = Mat(T, "Lamp " + device.displayName, Color.Lerp(lamp.color, Color.black, 0.45f));
+            if (stop)
+                foreach (float angle in new[] { 45f, -45f })
+                {
+                    var bar = Prim(PrimitiveType.Cube, go.transform, V(x, 1.1f, 0), V(0.86f, 0.09f, 0.5f), T.warning, false);
+                    bar.name = "Cross";
+                    bar.transform.localRotation = Quaternion.Euler(0, 0, angle);
+                }
+            x += 0.62f;
+        }
+    }
+
+    // Places an item to pick up.
     private static void Pickup(string prefabName, Vector3 position)
     {
         var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(ItemFolder + prefabName + ".prefab");
@@ -699,6 +744,7 @@ public static partial class LevelPackBuilder
         go.transform.position = position;
     }
 
+    // Makes a floating text sign.
     private static WorldLabel Sign(Transform parent, Vector3 position, string text, float size, Color? color = null, float hideBeyond = 22f)
     {
         var go = new GameObject("Sign: " + text.Split('\n')[0]);
@@ -709,6 +755,7 @@ public static partial class LevelPackBuilder
         return label;
     }
 
+    // Makes the sun.
     private static Light Sun(Vector3 euler, Color color, float intensity)
     {
         var go = new GameObject("Directional Light");
@@ -718,6 +765,7 @@ public static partial class LevelPackBuilder
         return light;
     }
 
+    // Makes a small light.
     private static Light PointLight(Transform parent, Vector3 position, Color color, float range, float intensity)
     {
         var go = new GameObject("Light");

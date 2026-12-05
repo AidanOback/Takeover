@@ -13,6 +13,7 @@ public sealed class MovingPlatform : MonoBehaviour
     private Vector3 start;
     private bool hasStart;
 
+    // Remembers where the platform starts and gives it a physics body so it can carry players.
     private void Awake()
     {
         start = transform.position; hasStart = true;
@@ -27,6 +28,7 @@ public sealed class MovingPlatform : MonoBehaviour
     // Where it will be `seconds` from now. The possessed-body AI times its jumps with this.
     public Vector3 PositionIn(float seconds) => hasStart ? PositionAt(Clock() + seconds) : transform.position;
 
+    // Where the platform is at a given time. It slides out and back smoothly.
     private Vector3 PositionAt(double time)
     {
         double cycle = (time / period + phase) % 1.0;
@@ -34,6 +36,7 @@ public sealed class MovingPlatform : MonoBehaviour
         return start + travel * k;
     }
 
+    // The clock every machine agrees on, so the platform is in the same place for everyone.
     public static double Clock()
     {
         var manager = NetworkManager.Singleton;
@@ -41,6 +44,7 @@ public sealed class MovingPlatform : MonoBehaviour
         return Time.timeAsDouble;
     }
 
+    // Every frame: move the platform and remember how far it moved, so riders can be carried along.
     private void Update()
     {
         if (!hasStart) return;

@@ -4,6 +4,7 @@ using UnityEngine;
 
 namespace Takeover.AI
 {
+    // The little things players do that the AI can copy: a hop, lots of hops, a spin, a side-to-side dance, a head shake.
     public enum GestureKind : byte { Hop, HopSpam, Spin, StrafeDance, HeadShake }
 
     // Something a player just did that another player could notice and copy.
@@ -32,6 +33,7 @@ namespace Takeover.AI
         public float personalSpace;    // metres to the nearest player while hanging around
         public float observedSeconds;
 
+        // Blends two play styles. t = 0 gives a, t = 1 gives b.
         public static StyleValues Lerp(StyleValues a, StyleValues b, float t)
         {
             t = Mathf.Clamp01(t);
@@ -65,7 +67,8 @@ namespace Takeover.AI
         private const float MovingSpeed = 1.2f;
         private const float SprintSpeed = 8.5f;
 
-        public ulong ClientId => network != null && network.IsSpawned ? network.OwnerClientId : ulong.MaxValue;
+        public ulong ClientId => network != null && network.IsSpawned ? Team.IdOf(network) : ulong.MaxValue;
+        public bool IsBot => Team.IsBot(network);
         public Vector3 Feet { get; private set; }
         public Vector3 Velocity { get; private set; }
         public float Yaw { get; private set; }
@@ -108,6 +111,7 @@ namespace Takeover.AI
         private int recentIndex;
         private float nextRecent;
 
+        // Finds the parts of the player this watches.
         private void Awake()
         {
             network = GetComponent<NetworkObject>();
@@ -116,12 +120,6 @@ namespace Takeover.AI
 
         private void OnEnable() => All.Add(this);
         private void OnDisable() => All.Remove(this);
-
-        public static HumanMotionTracker For(ulong clientId)
-        {
-            foreach (var tracker in All) if (tracker.ClientId == clientId) return tracker;
-            return null;
-        }
 
         // True when this player faces the point (flat), within the given angle.
         public bool Faces(Vector3 point, float degrees)
@@ -133,6 +131,7 @@ namespace Takeover.AI
         // The style with nothing observed yet.
         public static StyleValues Prior() => new HumanMotionTracker.Accumulated().Resolve();
 
+        // The player's style so far, boiled down to a few numbers (how much they sprint, strafe, look around...).
         public StyleValues Style() => new Accumulated
         {
             totalTime = totalTime, moveTime = moveTime, idleTime = idleTime, sprintTime = sprintTime, strafeTime = strafeTime,
@@ -140,6 +139,7 @@ namespace Takeover.AI
             spins = spins, lookTime = lookTime, spaceSum = spaceSum,
         }.Resolve();
 
+        // The running totals the style numbers are worked out from.
         private struct Accumulated
         {
             public float totalTime, moveTime, idleTime, sprintTime, strafeTime, idleTurn, moveTurn;
@@ -160,10 +160,12 @@ namespace Takeover.AI
                 observedSeconds = totalTime,
             };
 
+            // A fair share: amount per second, starting from a default so the first seconds do not swing wildly.
             private static float Ratio(float amount, float time, float prior, float priorSeconds) =>
                 (amount + prior * priorSeconds) / (time + priorSeconds);
         }
 
+        // Every frame: measure how the player moved and turned, and spot hops, spins and other gestures.
         private void LateUpdate()
         {
             float dt = Time.deltaTime;
@@ -215,6 +217,7 @@ namespace Takeover.AI
         // Don't learn from a body the AI is driving, from the frozen countdown, or from someone in a menu.
         private bool LearningAllowed(bool owner)
         {
+            if (IsBot) return false;
             var manager = PossessionManager.Instance;
             if (manager != null && manager.IsSpawned)
             {
@@ -320,6 +323,7 @@ namespace Takeover.AI
             strafeSign = 0f;
         }
 
+        // Drops a breadcrumb every so often so the AI knows the path this player took.
         private void RecordTrail(Vector3 feet, float now)
         {
             if (!Grounded || now < nextTrail) return;
@@ -329,6 +333,7 @@ namespace Takeover.AI
             if (trail.Count > 90) trail.RemoveAt(0);
         }
 
+        // Adds this frame to the totals. Old behaviour slowly fades so the style follows how they play now.
         private void Learn(float dt, bool hanging)
         {
             float keep = Mathf.Exp(-dt / Memory);
@@ -368,6 +373,7 @@ namespace Takeover.AI
             spaceSum += Mathf.Min(nearest, 8f) * dt;
         }
 
+        // Records that the player just did a gesture, so the AI can copy it.
         private void Emit(GestureKind kind, float direction, float duration, int count, Vector3 position, float time)
         {
             gestures.Add(new Gesture

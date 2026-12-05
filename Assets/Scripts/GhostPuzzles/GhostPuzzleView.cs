@@ -1,9 +1,11 @@
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
-// What the ghost sees and does for their puzzle. Exists only on the possessed player's computer.
+// What the ghost sees and does for their task. Exists only on the possessed player's computer.
+// The rings, wisps and switches are plain objects in the world, under this object. Nothing on this object may
+// be a UI canvas: a canvas takes over its object's position, which is what once moved every ring and wisp far
+// away from where the task counted them. The task's text and marker are on the game's HUD (GameHud).
 public sealed class GhostPuzzleView : MonoBehaviour
 {
     public int Seed { get; private set; }
@@ -15,19 +17,19 @@ public sealed class GhostPuzzleView : MonoBehaviour
     private Renderer signalOrb;
     private Light signalLight;
     private int[] sequence;
-    private Text title, instruction, progressText;
+    private string instruction = "";
     private int lastProgress, lastMistakes;
     private float nextReport;
     private float flashSwitchUntil;
     private int flashSwitch = -1;
     private Camera ghostCamera;
     private PlayerGameplay localPlayer;
-    private Transform beam;              // tall light over the current ring / nearest wisp, visible from anywhere
-    private Light beamLight;
+    private Light beamLight;             // a glow on the current ring / nearest wisp
     private RectTransform hudRoot, marker;
     private Text markerLabel;
     private static readonly Color Ghostly = new Color(0.55f, 0.9f, 1f);
 
+    // Creates everything the ghost sees for the current puzzle.
     public void Build(GhostPuzzleManager owner)
     {
         manager = owner;
@@ -59,37 +61,34 @@ public sealed class GhostPuzzleView : MonoBehaviour
             Vector3 next = i + 1 < manager.Points.Count ? manager.Points[i + 1] : manager.Points[i] + Vector3.forward;
             Vector3 face = next - manager.Points[i]; face.y = 0;
             if (face.sqrMagnitude > 0.01f) ring.transform.rotation = Quaternion.LookRotation(face.normalized);
-            const int segments = 20;
+            const int segments = 26;
             for (int s = 0; s < segments; s++)
             {
                 float a = s * Mathf.PI * 2 / segments;
-                var piece = RuntimeArt.Visual(PrimitiveType.Cube, ring.transform, new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0) * 1.8f,
-                    new Vector3(0.4f, 0.62f, 0.4f), RuntimeArt.Glow(Ghostly, 2f));
+                var piece = RuntimeArt.Visual(PrimitiveType.Cube, ring.transform, new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0) * GhostPuzzleManager.RingRadius,
+                    new Vector3(0.42f, 0.66f, 0.42f), RuntimeArt.Glow(Ghostly, 2f));
                 piece.transform.localRotation = Quaternion.Euler(0, 0, a * Mathf.Rad2Deg);
                 highlights.Add(piece.GetComponent<Renderer>());
             }
             var label = new GameObject("Number").AddComponent<WorldLabel>();
             label.transform.SetParent(ring.transform, false);
-            label.transform.localPosition = Vector3.up * 2.4f;
+            label.transform.localPosition = Vector3.up * (GhostPuzzleManager.RingRadius + 0.7f);
             label.text = (i + 1).ToString(); label.size = 0.22f; label.hideBeyond = 80f; label.color = Ghostly;
             elements.Add(ring);
         }
         BuildBeam();
     }
 
-    // A tall glowing column (with a light) that sits over the current target so it can be found from anywhere.
+    // A light that sits on the current target, so it stands out from the others.
     private void BuildBeam()
     {
-        var column = RuntimeArt.Visual(PrimitiveType.Cylinder, transform, Vector3.zero, new Vector3(0.25f, 25f, 0.25f),
-            RuntimeArt.Glow(new Color(1f, 0.85f, 0.3f), 3f));
-        column.name = "Target beam";
-        beam = column.transform;
         var lamp = new GameObject("Target light");
         lamp.transform.SetParent(transform, false);
         beamLight = lamp.AddComponent<Light>();
-        beamLight.type = LightType.Point; beamLight.color = new Color(1f, 0.85f, 0.3f); beamLight.range = 10f; beamLight.intensity = 3f;
+        beamLight.type = LightType.Point; beamLight.color = new Color(1f, 0.85f, 0.3f); beamLight.range = 12f; beamLight.intensity = 3.5f;
     }
 
+    // Creates the switches and their letters.
     private void BuildSwitches()
     {
         sequence = GhostPuzzleManager.Sequence(Seed);
@@ -118,6 +117,7 @@ public sealed class GhostPuzzleView : MonoBehaviour
         label.text = "WATCH THE ORB"; label.size = 0.12f; label.hideBeyond = 60f; label.color = Ghostly;
     }
 
+    // Creates the glowing wisps.
     private void BuildWisps()
     {
         for (int i = 0; i < manager.Points.Count; i++)
@@ -125,8 +125,8 @@ public sealed class GhostPuzzleView : MonoBehaviour
             var wisp = new GameObject("Wisp " + (i + 1));
             wisp.transform.SetParent(transform, false);
             wisp.transform.position = manager.Points[i];
-            var core = RuntimeArt.Visual(PrimitiveType.Sphere, wisp.transform, Vector3.zero, Vector3.one * 0.7f, RuntimeArt.Glow(Ghostly, 3.5f));
-            core.AddComponent<Bobber>().height = 0.4f;
+            var core = RuntimeArt.Visual(PrimitiveType.Sphere, wisp.transform, Vector3.zero, Vector3.one * 1.1f, RuntimeArt.Glow(Ghostly, 3.5f));
+            core.AddComponent<Bobber>().height = 0.25f;
             var light = core.AddComponent<Light>(); light.color = Ghostly; light.range = 7; light.intensity = 2f;
             highlights.Add(core.GetComponent<Renderer>());
             elements.Add(wisp);
@@ -134,26 +134,32 @@ public sealed class GhostPuzzleView : MonoBehaviour
         BuildBeam();
     }
 
+    // Creates the on-screen marker that points to the next target.
     private void BuildHud()
     {
-        var root = UiKit.Canvas(gameObject, 95);
-        var panel = UiKit.Image("Ghost panel", root, new Color(0.03f, 0.08f, 0.12f, 0.75f), new Vector2(0, 280), new Vector2(760, 104));
-        title = UiKit.Label("Title", panel.transform, "YOU'VE BEEN POSSESSED", new Vector2(0, 30), new Vector2(740, 36), 26);
-        title.color = Ghostly; title.fontStyle = FontStyle.Bold;
-        instruction = UiKit.Label("Instruction", panel.transform, "", new Vector2(0, -4), new Vector2(740, 28), 17);
-        progressText = UiKit.Label("Progress", panel.transform, "", new Vector2(0, -32), new Vector2(740, 26), 16);
-        progressText.color = new Color(1, 1, 1, 0.75f);
-
         // Marker that points at the current target, sliding to the screen edge when it's behind you or off-screen.
-        hudRoot = root;
-        var diamond = UiKit.Image("Target marker", root, new Color(1f, 0.85f, 0.3f), Vector2.zero, new Vector2(26, 26));
+        hudRoot = GameHud.Layer;
+        if (hudRoot == null) return;
+        var diamond = UiKit.Image("Ghost target marker", hudRoot, new Color(1f, 0.85f, 0.3f), Vector2.zero, new Vector2(24, 24));
         diamond.rectTransform.localRotation = Quaternion.Euler(0, 0, 45);
         diamond.gameObject.AddComponent<Outline>().effectColor = new Color(0, 0, 0, 0.8f);
         marker = diamond.rectTransform;
-        markerLabel = UiKit.Label("Target distance", root, "", Vector2.zero, new Vector2(160, 24), 16);
+        markerLabel = UiKit.Label("Ghost target distance", hudRoot, "", Vector2.zero, new Vector2(160, 24), 15);
         markerLabel.color = new Color(1f, 0.9f, 0.5f);
-        markerLabel.gameObject.AddComponent<Shadow>();
+        UiKit.Shade(markerLabel, 1.5f, 0.85f);
     }
+
+    // Removes the marker and the info card with the puzzle.
+    private void OnDestroy()
+    {
+        if (marker != null) Destroy(marker.gameObject);
+        if (markerLabel != null) Destroy(markerLabel.gameObject);
+        GameHud.ClearCard(GameHud.GhostCard);
+    }
+
+    // Fills in the info card that tells the ghost what to do.
+    private void ShowCard(string extra = "") =>
+        GameHud.SetCard(GameHud.GhostCard, "YOU'VE BEEN POSSESSED", instruction, ProgressLine() + extra, Ghostly);
 
     // Where the marker and beam point right now: the next ring, the nearest wisp, or the orb (switch puzzle).
     private bool CurrentTarget(Vector3 eye, out Vector3 target)
@@ -181,13 +187,12 @@ public sealed class GhostPuzzleView : MonoBehaviour
         return (target - eye).sqrMagnitude > 10f * 10f;   // only guide back to the orb when far away
     }
 
+    // Points the marker and the beam of light at the next target.
     private void UpdateGuide(Vector3 eye)
     {
         bool has = CurrentTarget(eye, out var target);
-        if (beam != null)
+        if (beamLight != null)
         {
-            beam.gameObject.SetActive(has && Kind != GhostPuzzleManager.PuzzleKind.Switches);
-            if (has) beam.position = target + Vector3.up * 26.5f;
             beamLight.enabled = has;
             if (has) beamLight.transform.position = target;
         }
@@ -239,6 +244,7 @@ public sealed class GhostPuzzleView : MonoBehaviour
             lastProgress = progress; lastMistakes = manager.Mistakes.Value;
             Refresh(false);
         }
+        ShowCard();
         if (ghostCamera == null || localPlayer == null) return;
         Vector3 eye = ghostCamera.transform.position;
         UpdateGuide(eye);
@@ -246,13 +252,13 @@ public sealed class GhostPuzzleView : MonoBehaviour
 
         if (Kind == GhostPuzzleManager.PuzzleKind.Rings && progress < manager.Points.Count)
         {
-            if (Vector3.Distance(eye, manager.Points[progress]) < GhostPuzzleManager.TouchRadius && Time.time >= nextReport)
+            if (GhostPuzzleManager.Touching(eye, manager.Points[progress], Kind, 0f) && Time.time >= nextReport)
             { nextReport = Time.time + 0.25f; localPlayer.ReportPuzzlePoint(progress, eye); }
         }
         else if (Kind == GhostPuzzleManager.PuzzleKind.Wisps)
         {
             for (int i = 0; i < manager.Points.Count; i++)
-                if ((progress & (1 << i)) == 0 && Vector3.Distance(eye, manager.Points[i]) < GhostPuzzleManager.TouchRadius && Time.time >= nextReport)
+                if ((progress & (1 << i)) == 0 && GhostPuzzleManager.Touching(eye, manager.Points[i], Kind, 0f) && Time.time >= nextReport)
                 { nextReport = Time.time + 0.2f; localPlayer.ReportPuzzlePoint(i, eye); }
         }
         else if (Kind == GhostPuzzleManager.PuzzleKind.Switches)
@@ -265,17 +271,18 @@ public sealed class GhostPuzzleView : MonoBehaviour
                 highlights[i].transform.localScale = lit ? new Vector3(0.95f, 0.75f, 0.95f) : new Vector3(0.8f, 0.6f, 0.8f);
                 highlights[i].sharedMaterial = RuntimeArt.Glow(GhostPuzzleManager.SwitchColors[i], lit ? 3.5f : 1.2f);
             }
-            if (aimed >= 0 && Keyboard.current != null && Keyboard.current.eKey.wasPressedThisFrame)
+            if (aimed >= 0 && GameKeys.Pressed(GameKeys.Action.Use))
             {
                 flashSwitch = aimed; flashSwitchUntil = Time.time + 0.25f;
                 Sfx.Play2D(Sfx.Id.Click, 0.6f);
                 localPlayer.ReportPuzzleSwitch(aimed, eye, ghostCamera.transform.forward);
             }
-            if (progressText != null && aimed >= 0) progressText.text = ProgressLine() + "     [E] press " + GhostPuzzleManager.SwitchNames[aimed];
-            else if (progressText != null) progressText.text = ProgressLine();
+            ShowCard();
+            if (aimed >= 0) GameHud.Hint(GameKeys.Name(GameKeys.Action.Use) + "   •   " + GhostPuzzleManager.SwitchNames[aimed], 4);
         }
     }
 
+    // Which single bit was switched on between two numbers (which item was just collected), or -1.
     private static int LowestNewBit(int before, int after)
     {
         int added = after & ~before;
@@ -283,6 +290,7 @@ public sealed class GhostPuzzleView : MonoBehaviour
         return -1;
     }
 
+    // Which switch the ghost is looking at, or -1.
     private int AimedSwitch(Vector3 eye, Vector3 forward)
     {
         int best = -1; float bestAngle = GhostPuzzleManager.SwitchAimDegrees;
@@ -310,6 +318,7 @@ public sealed class GhostPuzzleView : MonoBehaviour
         signalLight.color = color;
     }
 
+    // The progress text, such as "Rings 2 / 5".
     private string ProgressLine()
     {
         int progress = manager.Progress.Value;
@@ -326,6 +335,7 @@ public sealed class GhostPuzzleView : MonoBehaviour
         }
     }
 
+    // Updates colours and what is hidden to match the progress so far.
     private void Refresh(bool first)
     {
         int progress = manager.Progress.Value;
@@ -339,21 +349,22 @@ public sealed class GhostPuzzleView : MonoBehaviour
                     if (rend.GetComponent<TextMesh>() == null && rend.transform.parent == elements[i].transform)
                         rend.sharedMaterial = RuntimeArt.Glow(current ? new Color(1f, 0.85f, 0.3f) : Ghostly, current ? 4f : 1.4f);
             }
-            instruction.text = "Fly through the rings in order. Follow the gold marker (WASD, Space up, Ctrl down)";
+            instruction = "Fly through the rings in order";
         }
         else if (Kind == GhostPuzzleManager.PuzzleKind.Wisps)
         {
             for (int i = 0; i < elements.Count; i++) elements[i].SetActive((progress & (1 << i)) == 0);
-            instruction.text = "Find every wisp and fly into it. The gold marker points to the nearest one.";
+            instruction = "Fly into every wisp";
         }
         else
         {
-            instruction.text = "Watch the orb's colours, then aim at the switches and press E in the same order";
-            if (!first && progress == 0 && lastMistakes > 0) instruction.text = "Wrong switch! Watch the orb again and start over";
+            instruction = "Watch the orb, then press the switches in the same order";
+            if (!first && progress == 0 && lastMistakes > 0) instruction = "Wrong switch. Watch the orb again";
         }
-        progressText.text = ProgressLine();
+        ShowCard();
     }
 
+    // The camera the ghost is looking through.
     private static Camera FindGhostCamera()
     {
         foreach (var ghost in FindObjectsByType<GhostMovement>())

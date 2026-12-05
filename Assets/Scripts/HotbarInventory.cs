@@ -2,11 +2,21 @@ using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
+// The items a player carries: a few slots, one of them selected. The host keeps the real list; everyone sees it.
 public class HotbarInventory : NetworkBehaviour
 {
     public NetworkList<byte> Slots;
     public readonly NetworkVariable<int> SelectedSlot = new NetworkVariable<int>(0);
     public const float PickupRange = 3.5f;
+    // Nobody picks up what is well above their head or below their feet: a key on a tower can't be had by
+    // jumping at it from the floor.
+    public const float PickupUp = 1.9f, PickupDown = 1.6f;
+    // Is the item at a height the body can reach? Stops players grabbing things far above or below them.
+    public static bool WithinHeight(Transform body, Vector3 item)
+    {
+        float above = item.y - (body.position.y - LevelRules.PivotHeight);
+        return above <= PickupUp && above >= -PickupDown;
+    }
     [SerializeField] private CubePickup[] pickupPrefabs;
     public CubePickup Target { get; private set; }
     public byte SelectedItem => Slots != null && Slots.Count == HotbarItems.SlotCount ? Slots[SelectedSlot.Value] : (byte)0;
@@ -14,25 +24,28 @@ public class HotbarInventory : NetworkBehaviour
     private GameObject hud;
 
     private void Awake() => Slots = new NetworkList<byte>();
+    // Runs when the player appears on the network. The host makes the empty slots; your own player gets its HUD.
     public override void OnNetworkSpawn()
     {
         if (IsServer && Slots.Count == 0)
             for (int i = 0; i < HotbarItems.SlotCount; i++) Slots.Add(HotbarItems.Empty);
-        if (!IsOwner) return;
+        if (!Team.IsMine(this)) return;
         view = GetComponentInChildren<PlayerLook>(true)?.GetComponent<Camera>();
         hud = new GameObject("Hotbar and Voice HUD");
         DontDestroyOnLoad(hud);
         hud.AddComponent<HotbarHUD>().Initialize(this);
     }
+    // Removes the HUD when the player leaves the network.
     public override void OnNetworkDespawn()
     {
         if (hud != null) Destroy(hud);
     }
+    // Every frame, for your own player: find the item you could pick up, and handle the pick-up, drop and slot keys.
     private void Update()
     {
-        if (!IsOwner || !IsSpawned) return;
+        if (!Team.IsMine(this) || !IsSpawned) return;
         Target = null;
-        if (GameplayInput.Blocked || GameplayInput.IsGhost(OwnerClientId)) return;
+        if (GameplayInput.Blocked || GameplayInput.IsGhost(Team.IdOf(this))) return;
         var keyboard = Keyboard.current;
         if (keyboard != null)
         {
@@ -44,32 +57,38 @@ public class HotbarInventory : NetworkBehaviour
         if (view != null && Physics.Raycast(view.transform.position, view.transform.forward,
             out var hit, PickupRange, ~0, QueryTriggerInteraction.Ignore))
             Target = hit.collider.GetComponentInParent<CubePickup>();
-        if (Target != null && keyboard != null && keyboard.eKey.wasPressedThisFrame)
+        if (Target != null && !WithinHeight(transform, Target.transform.position)) Target = null;
+        if (Target != null && GameKeys.Pressed(GameKeys.Action.Use))
             RequestPickupServerRpc(new NetworkObjectReference(Target.NetworkObject));
-        if (keyboard != null && keyboard.gKey.wasPressedThisFrame) DropSelected();
+        if (GameKeys.Pressed(GameKeys.Action.Drop)) DropSelected();
     }
+    // Selects a slot.
     public void SelectSlot(int slot)
     {
         if (IsOwner && IsSpawned) SelectSlotServerRpc(HotbarItems.WrapSlot(slot));
     }
+    // Swaps two slots.
     public void SwapSlots(int from, int to)
     {
         if (IsOwner && IsSpawned) SwapSlotsServerRpc(from, to);
     }
+    // Drops the selected item on the floor.
     public void DropSelected()
     {
         if (IsOwner && IsSpawned && !GameplayInput.Blocked) DropSelectedServerRpc();
     }
+    // Host: puts the selected item back in the world next to the player.
     [ServerRpc]
     private void DropSelectedServerRpc()
     {
-        if (GameplayInput.IsGhost(OwnerClientId) || !HotbarItems.IsValid(SelectedItem) ||
+        if (GameplayInput.IsGhost(Team.IdOf(this)) || !HotbarItems.IsValid(SelectedItem) ||
             pickupPrefabs == null || pickupPrefabs.Length < SelectedItem || pickupPrefabs[SelectedItem - 1] == null ||
             !TryFindDropPosition(out var position)) return;
         var dropped = Instantiate(pickupPrefabs[SelectedItem - 1], position, Quaternion.identity);
         dropped.NetworkObject.Spawn(true);
         Slots[SelectedSlot.Value] = HotbarItems.Empty;
     }
+    // Finds a free spot on the floor near the player to drop an item.
     private bool TryFindDropPosition(out Vector3 position)
     {
         Vector3 origin = transform.position + Vector3.up * 0.5f;
@@ -92,38 +111,59 @@ public class HotbarInventory : NetworkBehaviour
         position = default;
         return false;
     }
+    // Host: changes which slot is selected.
     [ServerRpc]
     private void SelectSlotServerRpc(int slot)
     {
-        if (slot >= 0 && slot < HotbarItems.SlotCount && !GameplayInput.IsGhost(OwnerClientId))
+        if (slot >= 0 && slot < HotbarItems.SlotCount && !GameplayInput.IsGhost(Team.IdOf(this)))
             SelectedSlot.Value = slot;
     }
+    // Host: swaps two slots.
     [ServerRpc]
     private void SwapSlotsServerRpc(int from, int to)
     {
-        if (GameplayInput.IsGhost(OwnerClientId) || Slots.Count != HotbarItems.SlotCount ||
+        if (GameplayInput.IsGhost(Team.IdOf(this)) || Slots.Count != HotbarItems.SlotCount ||
             from < 0 || to < 0 || from >= Slots.Count || to >= Slots.Count || from == to) return;
         byte item = Slots[from];
         Slots[from] = Slots[to];
         Slots[to] = item;
     }
+    // Host: a player wants to pick an item up. Checks they are close enough and have a free slot.
     [ServerRpc]
     private void RequestPickupServerRpc(NetworkObjectReference reference)
     {
-        if (GameplayInput.IsGhost(OwnerClientId) || !reference.TryGet(out var obj) || !obj.IsSpawned) return;
+        if (GameplayInput.IsGhost(Team.IdOf(this)) || !reference.TryGet(out var obj) || !obj.IsSpawned) return;
         var pickup = obj.GetComponent<CubePickup>();
         if (pickup == null || !HotbarItems.IsValid(pickup.itemId)) return;
         Vector3 origin = transform.position + Vector3.up * 0.5f;
         Vector3 delta = obj.transform.position - origin;
-        if (delta.magnitude > PickupRange + 0.5f) return;
+        if (delta.magnitude > PickupRange + 0.5f || !WithinHeight(transform, obj.transform.position)) return;
         // Check world geometry, ignoring the player's own colliders.
         foreach (var hit in Physics.RaycastAll(origin, delta.normalized, delta.magnitude, ~0, QueryTriggerInteraction.Ignore))
             if (hit.transform != transform && !hit.transform.IsChildOf(transform) &&
                 hit.collider.GetComponentInParent<CubePickup>() != pickup) return;
         if (!TryAddOnServer(pickup.itemId)) return;
-        // Server serialization makes two simultaneous pickup requests atomic.
+        // The host handles requests one at a time, so two players can never both get the same item.
         obj.Despawn(!obj.InScenePlaced);
     }
+    // Host: put everything this body carries on the floor beside it (a bot whose possession ended, or that is
+    // being taken out of the game).
+    public void ServerDropEverything()
+    {
+        if (!IsServer || Slots == null || pickupPrefabs == null) return;
+        for (int i = 0; i < Slots.Count; i++)
+        {
+            byte item = Slots[i];
+            if (!HotbarItems.IsValid(item)) continue;
+            Slots[i] = HotbarItems.Empty;
+            if (pickupPrefabs.Length < item || pickupPrefabs[item - 1] == null) continue;
+            if (!TryFindDropPosition(out var position)) position = transform.position + Vector3.down * 0.7f;
+            var dropped = Instantiate(pickupPrefabs[item - 1], position, Quaternion.identity);
+            dropped.NetworkObject.Spawn(true);
+        }
+    }
+
+    // Host: puts an item in the first free slot. Returns false if the hotbar is full.
     public bool TryAddOnServer(byte item)
     {
         if (!IsServer || !HotbarItems.IsValid(item)) return false;

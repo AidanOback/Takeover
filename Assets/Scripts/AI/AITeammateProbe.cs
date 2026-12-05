@@ -24,8 +24,11 @@ public sealed class AITeammateProbe : MonoBehaviour
     //   LookAt      point = what to face
     //   WalkTo      point = feet position to walk to
     //   GhostSwitch fly the ghost next to the switch, aim a little off-centre and press E
-    public enum Act : byte { Stop, Spin, Hops, StrafeDance, LookAt, WalkTo, GhostSwitch }
+    //   BotOrder    value = which bot (its place in Team.Bots); point.x = 0 for follow / wait, or a device's
+    //               index + 1 to send the bot there. Goes through the same requests the Command key makes.
+    public enum Act : byte { Stop, Spin, Hops, StrafeDance, LookAt, WalkTo, GhostSwitch, BotOrder }
 
+    // Feeds made-up key presses to the test player's body, as if a person were at the keyboard.
     private sealed class Driver : IBodyInputSource
     {
         public bool IsDriving => true;
@@ -40,6 +43,7 @@ public sealed class AITeammateProbe : MonoBehaviour
     private IBodyInputSource previousInput;
     private Coroutine acting;
 
+    // Starts the test player when the game is launched with -takeover-ai-teammate.
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Launch()
     {
@@ -47,10 +51,11 @@ public sealed class AITeammateProbe : MonoBehaviour
         int index = Array.IndexOf(args, "-takeover-ai-teammate");
         if (index < 0) return;
         var probe = new GameObject("AI teammate probe").AddComponent<AITeammateProbe>();
-        DontDestroyOnLoad(probe.gameObject);
+        GameSession.KeepForever(probe.gameObject);
         if (index + 1 < args.Length && ushort.TryParse(args[index + 1], out ushort p)) probe.port = p;
     }
 
+    // Loads the lobby scene if needed, then joins the host as a second player.
     private IEnumerator Start()
     {
         yield return null;
@@ -68,6 +73,7 @@ public sealed class AITeammateProbe : MonoBehaviour
         Debug.Log("PROBE teammate connecting on port " + port);
     }
 
+    // Once connected, listens for the host's test messages (move here, do this).
     private void OnConnected(ulong client)
     {
         var manager = NetworkManager.Singleton;
@@ -96,6 +102,7 @@ public sealed class AITeammateProbe : MonoBehaviour
     // What this machine (not the host) shows of the level, every couple of seconds: the log is how a test
     // checks that a level reset looks right for the other players too.
     private float nextReport;
+    // Every two seconds: write a line to the log saying what this player sees, so a test can read it.
     private void Update()
     {
         if (Time.unscaledTime < nextReport) return;
@@ -116,9 +123,19 @@ public sealed class AITeammateProbe : MonoBehaviour
         var inventory = body.GetComponent<HotbarInventory>();
         string hotbar = "";
         if (inventory != null && inventory.Slots != null) for (int i = 0; i < inventory.Slots.Count; i++) hotbar += inventory.Slots[i];
+        string bots = "";
+        foreach (var bot in Team.Bots)
+        {
+            if (bot == null) continue;
+            var plate = bot.GetComponent<PlayerNameplate>();
+            bots += " [" + (plate != null ? plate.DisplayName : "?") + " | " + bot.OrderText + " | mine=" + Team.IsMine(bot) + " at=" + bot.transform.position.ToString("0.0") + "]";
+        }
+        int people = 0;
+        foreach (var plate in FindObjectsByType<PlayerNameplate>()) if (!Team.IsBot(plate)) people++;
         Debug.Log("PROBE level cp=" + course.TeamCheckpoint.Value + " deaths=" + course.Deaths.Value + " clock=" + course.ElapsedSeconds.ToString("0") +
             " pickups=" + shown + "/" + pickups + " socketsShown=" + filled + " gate=" + (course.gate == null ? "none" : course.gate.gameObject.activeSelf ? "shut" : "open") +
-            " bridgesUp=" + up + " devices=" + Convert.ToString(course.ActiveDevices.Value, 2) + " hotbar=" + hotbar + " at=" + body.transform.position.ToString("0.0"));
+            " bridgesUp=" + up + " devices=" + Convert.ToString(course.ActiveDevices.Value, 2) + " hotbar=" + hotbar + " at=" + body.transform.position.ToString("0.0") +
+            " people=" + people + " bots=" + Team.Bots.Count + bots);
     }
 
     // Host side: move the teammate's body (it owns its transform, so it has to do it itself).
@@ -139,6 +156,7 @@ public sealed class AITeammateProbe : MonoBehaviour
         NetworkManager.Singleton.CustomMessagingManager.SendNamedMessage(ActMessage, client, writer);
     }
 
+    // Carries out one order from the host: walk, jump, press a key and so on.
     private IEnumerator Perform(Act act, Vector3 point, float value)
     {
         var body = NetworkManager.Singleton.LocalClient.PlayerObject;
@@ -149,6 +167,22 @@ public sealed class AITeammateProbe : MonoBehaviour
             yield break;
         }
         if (act == Act.Stop) { acting = null; yield break; }
+        if (act == Act.BotOrder)
+        {
+            int which = Mathf.RoundToInt(value), device = Mathf.RoundToInt(point.x) - 1;
+            var gameplay = body.GetComponent<PlayerGameplay>();
+            if (which < 0 || which >= Team.Bots.Count || Team.Bots[which] == null) Debug.LogError("PROBE FAIL bot order: no bot " + which);
+            else
+            {
+                var flags = BindingFlags.NonPublic | BindingFlags.Instance;
+                var reference = new NetworkObjectReference(Team.Bots[which].NetworkObject);
+                if (device < 0) typeof(PlayerGameplay).GetMethod("CommandBotServerRpc", flags).Invoke(gameplay, new object[] { reference });
+                else typeof(PlayerGameplay).GetMethod("SendBotServerRpc", flags).Invoke(gameplay, new object[] { reference, device });
+                Debug.Log("PROBE bot order " + which + " device=" + device);
+            }
+            acting = null;
+            yield break;
+        }
         if (GameplayInput.IsGhost(body.OwnerClientId))
         {
             Debug.LogWarning("PROBE can't act with the body while possessed: " + act);
@@ -240,6 +274,7 @@ public sealed class AITeammateProbe : MonoBehaviour
         acting = null;
     }
 
+    // Lets go of all keys and hands the body back to its normal input.
     private void Release()
     {
         driver.MoveInput = Vector2.zero;

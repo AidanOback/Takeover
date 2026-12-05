@@ -1,6 +1,4 @@
 using System.Collections;
-using System.Net;
-using System.Net.Sockets;
 using Unity.Netcode;
 using Unity.Netcode.Transports.UTP;
 using UnityEngine;
@@ -15,7 +13,6 @@ public static class GameSession
     // The scene that holds the NetworkManager. It is also the tutorial. Hosting loads it, starts the game, then
     // takes everyone to the waiting room (LevelCatalog.LobbyScene), where the host picks a level.
     public const string LobbyScene = "SampleScene";
-    public const string LevelScene = "Level1";
     public const ushort DefaultPort = 7777;
 
     // True once the game was started from the title screen. Hides the old network test buttons.
@@ -27,13 +24,44 @@ public static class GameSession
     public static bool EverConnected { get; internal set; }
 
     private static GameSessionRunner runner;
+    private static readonly System.Collections.Generic.HashSet<GameObject> keptForever = new System.Collections.Generic.HashSet<GameObject>();
 
+    // Starts fresh when the game restarts in the editor.
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-    private static void ResetStatics() { LaunchedFromTitle = false; PendingMessage = ""; runner = null; EverConnected = false; }
+    private static void ResetStatics() { LaunchedFromTitle = false; PendingMessage = ""; runner = null; EverConnected = false; keptForever.Clear(); }
 
-    public static void Host(ushort port) { LaunchedFromTitle = true; Runner.StartCoroutine(Runner.HostRoutine(port)); }
-    public static void Join(string address, ushort port) { LaunchedFromTitle = true; Runner.StartCoroutine(Runner.JoinRoutine(address, port)); }
+    // For things that are made once when the program starts and are needed in every game after that (the Esc
+    // menu, the guide arrows). Leaving a game throws away everything else that outlives a scene, and nothing
+    // would ever make these again.
+    public static void KeepForever(GameObject go)
+    {
+        Object.DontDestroyOnLoad(go);
+        keptForever.Add(go);
+    }
+    public static bool IsKeptForever(GameObject go) => keptForever.Contains(go);
+
+    // Start a game as the host.
+    public static void Host(ushort port = DefaultPort) { LaunchedFromTitle = true; Runner.StartCoroutine(Runner.HostRoutine(port)); }
+    // `lobbyName`: what to call it while connecting ("Aidan's lobby"); empty shows the address.
+    public static void Join(string address, ushort port, string lobbyName = "")
+    { LaunchedFromTitle = true; Runner.StartCoroutine(Runner.JoinRoutine(address, port, lobbyName)); }
+    // Leave the game and go back to the title screen. The message, if any, is shown there.
     public static void LeaveToTitle(string message = "") { Runner.StartCoroutine(Runner.LeaveRoutine(message)); }
+
+    // Finds lobbies on the network (title screen) and announces the one this computer hosts.
+    public static LanDiscovery Discovery => Runner.Discovery;
+    // "Aidan's lobby": whose game this is, on every computer in it. Empty when not in a game.
+    public static string LobbyTitle
+    {
+        get
+        {
+            var manager = NetworkManager.Singleton;
+            if (manager == null || !manager.IsListening) return "";
+            foreach (var plate in Object.FindObjectsByType<PlayerNameplate>())
+                if (plate.IsSpawned && !Team.IsBot(plate) && plate.OwnerClientId == NetworkManager.ServerClientId) return plate.DisplayName + "'s lobby";
+            return "";
+        }
+    }
 
     private static GameSessionRunner Runner
     {
@@ -44,29 +72,9 @@ public static class GameSession
                 var go = new GameObject("Game Session");
                 Object.DontDestroyOnLoad(go);
                 runner = go.AddComponent<GameSessionRunner>();
+                runner.Discovery = go.AddComponent<LanDiscovery>();
             }
             return runner;
         }
-    }
-
-    public static string LocalLanAddress()
-    {
-        try
-        {
-            using (var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, 0))
-            {
-                // No packets are sent; this just asks the OS which interface it would route through.
-                socket.Connect("8.8.8.8", 65530);
-                if (socket.LocalEndPoint is IPEndPoint endPoint) return endPoint.Address.ToString();
-            }
-        }
-        catch (System.Exception) { }
-        try
-        {
-            foreach (var address in Dns.GetHostEntry(Dns.GetHostName()).AddressList)
-                if (address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(address)) return address.ToString();
-        }
-        catch (System.Exception) { }
-        return "127.0.0.1";
     }
 }

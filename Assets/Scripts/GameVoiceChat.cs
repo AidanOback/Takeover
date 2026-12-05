@@ -4,6 +4,7 @@ using Unity.Collections;
 using Unity.Netcode;
 using UnityEngine;
 
+// Voice chat. Records your microphone, sends it to the host, and the host passes it on to everyone else.
 [RequireComponent(typeof(NetworkManager))]
 public sealed class GameVoiceChat : MonoBehaviour
 {
@@ -21,9 +22,11 @@ public sealed class GameVoiceChat : MonoBehaviour
     private const float SpeakingThreshold = 0.004f;
     private readonly Dictionary<ulong, float> speakingUntil = new Dictionary<ulong, float>();
     private readonly Dictionary<ulong, float> speakingLevels = new Dictionary<ulong, float>();
+    // Is this player talking right now? (Shown above their head.)
     public bool IsSpeaking(ulong client) => VoiceEnabled && !PossessionMuted &&
         speakingUntil.TryGetValue(client, out float until) && Time.unscaledTime < until;
     public float SpeakingLevel(ulong client) => IsSpeaking(client) && speakingLevels.TryGetValue(client, out float level) ? level : 0;
+    // Notes that a player made a sound loud enough to count as talking.
     private void RecordSpeech(ulong client, float level)
     {
         if (level < SpeakingThreshold) return;
@@ -54,6 +57,7 @@ public sealed class GameVoiceChat : MonoBehaviour
     private bool lastMuted;
     private uint lastEpoch;
 
+    // Sets this as the voice chat and reads the saved voice settings.
     private void Awake()
     {
         Instance = this;
@@ -63,24 +67,28 @@ public sealed class GameVoiceChat : MonoBehaviour
         SelectedDevice = PlayerPrefs.GetString("Takeover.Voice.Microphone", "");
         manager.OnClientDisconnectCallback += OnDisconnected;
     }
+    // Turns voice chat on or off and remembers the choice.
     public void SetVoiceEnabled(bool enabled)
     {
         VoiceEnabled = enabled;
         PlayerPrefs.SetInt("Takeover.Voice.Enabled", enabled ? 1 : 0); PlayerPrefs.Save();
         StopCapture(); ClearPlayback(); nextAttempt = 0;
     }
+    // Turns background-noise removal on or off and remembers the choice.
     public void SetNoiseSuppression(bool enabled)
     {
         NoiseSuppression = enabled;
         PlayerPrefs.SetInt("Takeover.Voice.Suppression", enabled ? 1 : 0); PlayerPrefs.Save();
         processor = new VoiceNoiseSuppressor();
     }
+    // Chooses which microphone to use and remembers the choice.
     public void SelectMicrophone(string device)
     {
         SelectedDevice = device ?? "";
         PlayerPrefs.SetString("Takeover.Voice.Microphone", SelectedDevice); PlayerPrefs.Save();
         StopCapture(); nextAttempt = 0;
     }
+    // Every frame: start or stop the microphone as needed, and send off whatever was recorded since last time.
     private void Update()
     {
         if (manager.IsListening && messages == null && manager.CustomMessagingManager != null)
@@ -152,6 +160,7 @@ public sealed class GameVoiceChat : MonoBehaviour
             SentPackets++;
         }
     }
+    // Starts recording from the microphone. If it fails it tries again a few seconds later.
     private void StartCapture()
     {
         nextAttempt = Time.unscaledTime + 3;
@@ -171,6 +180,7 @@ public sealed class GameVoiceChat : MonoBehaviour
         catch (Exception exception)
         { captureError = "Microphone unavailable: " + exception.Message; StopCapture(); }
     }
+    // Stops recording.
     private void StopCapture()
     {
         if (microphoneClip != null)
@@ -180,6 +190,7 @@ public sealed class GameVoiceChat : MonoBehaviour
         InputLevel = 0;
         if (manager != null) { speakingUntil.Remove(manager.LocalClientId); speakingLevels.Remove(manager.LocalClientId); }
     }
+    // Host: a player's voice arrived. Check it looks right and is not too much at once, then pass it on.
     private void OnUplink(ulong sender, FastBufferReader reader)
     {
         if (!manager.IsServer || PossessionMuted || !manager.ConnectedClients.ContainsKey(sender) ||
@@ -193,6 +204,7 @@ public sealed class GameVoiceChat : MonoBehaviour
         if (bytes[2] > 88) return;
         Relay(sender, epoch, number, bytes);
     }
+    // Host: plays the voice here and sends it to everybody except the speaker.
     private void Relay(ulong speaker, uint epoch, ushort number, byte[] bytes)
     {
         if (PossessionMuted || epoch != Epoch) return;
@@ -203,6 +215,7 @@ public sealed class GameVoiceChat : MonoBehaviour
             if (client != speaker && client != NetworkManager.ServerClientId)
             { messages.SendNamedMessage(Downlink, client, writer, NetworkDelivery.Unreliable); RelayedPackets++; }
     }
+    // A player's voice arrived from the host: play it.
     private void OnDownlink(ulong sender, FastBufferReader reader)
     {
         if (sender != NetworkManager.ServerClientId || PossessionMuted || !VoiceEnabled ||
@@ -212,6 +225,7 @@ public sealed class GameVoiceChat : MonoBehaviour
         var bytes = new byte[VoiceCodec.PacketBytes]; reader.ReadBytesSafe(ref bytes, bytes.Length);
         Play(speaker, number, bytes);
     }
+    // Plays a piece of someone's voice from where their body stands.
     private void Play(ulong speaker, ushort number, byte[] bytes)
     {
         if (!manager.IsClient || speaker == manager.LocalClientId || !VoiceEnabled || PossessionMuted) return;
@@ -228,6 +242,7 @@ public sealed class GameVoiceChat : MonoBehaviour
         RecordSpeech(speaker, Mathf.Sqrt(power / samples.Length));
         ReceivedPackets++;
     }
+    // Silences and removes every voice that is playing.
     private void ClearPlayback()
     {
         foreach (var playback in speakers.Values)
@@ -235,6 +250,7 @@ public sealed class GameVoiceChat : MonoBehaviour
         speakers.Clear();
         speakingUntil.Clear(); speakingLevels.Clear();
     }
+    // A player left: remove their voice.
     private void OnDisconnected(ulong client)
     {
         if (speakers.Remove(client, out var playback) && playback != null) Destroy(playback.gameObject);
@@ -242,6 +258,7 @@ public sealed class GameVoiceChat : MonoBehaviour
         speakingUntil.Remove(client); speakingLevels.Remove(client);
         if (client == manager.LocalClientId) { StopCapture(); ClearPlayback(); }
     }
+    // Stops listening for voice messages.
     private void Unregister()
     {
         if (messages != null)
@@ -250,6 +267,7 @@ public sealed class GameVoiceChat : MonoBehaviour
             rateStart.Clear(); rateCount.Clear();
         }
     }
+    // Cleans everything up when voice chat is destroyed.
     private void OnDestroy()
     {
         StopCapture(); ClearPlayback(); Unregister();

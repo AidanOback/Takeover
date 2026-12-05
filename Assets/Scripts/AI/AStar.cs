@@ -3,14 +3,15 @@ using UnityEngine;
 
 namespace Takeover.AI
 {
+    // One step of a route: which spot to go to, and how to get there (walk, drop or jump).
     public struct PathStep
     {
         public int node;
         public EdgeKind arriveBy; // how this step is reached from the previous one
     }
 
-    // A* over PlatformGraph with a binary-heap open list and a straight-line heuristic
-    // (admissible: every edge costs at least its horizontal length).
+    // Finds the shortest route across the map of standing spots (PlatformGraph). This is the well-known
+    // "A-star" search: it always tries next the spot that looks closest to the goal.
     public static class AStar
     {
         private static float[] g = new float[0];
@@ -23,6 +24,7 @@ namespace Takeover.AI
 
         public static int LastExpanded { get; private set; }
 
+        // Finds the shortest route between two spots on the map. Returns false if there is none.
         public static bool FindPath(PlatformGraph graph, int start, int goal, List<PathStep> result, int maxExpansions = 30000)
         {
             result.Clear();
@@ -64,14 +66,17 @@ namespace Takeover.AI
             return false;
         }
 
+        // Gets a spot ready for this search (old numbers from the last search are wiped).
         private static void Touch(int id)
         {
             if (stamp[id] == search) return;
             stamp[id] = search; g[id] = float.MaxValue; closed[id] = false; parent[id] = -1;
         }
 
+        // A rough guess of the distance left: the straight line along the ground.
         private static float Heuristic(Vector3 a, Vector3 b) { a.y = 0; b.y = 0; return Vector3.Distance(a, b); }
 
+        // Walks back from the goal to the start to write the route out in order.
         private static void Rebuild(int goal, List<PathStep> result)
         {
             for (int id = goal; id >= 0; id = parent[id])
@@ -79,12 +84,14 @@ namespace Takeover.AI
             result.Reverse();
         }
 
+        // A list that always hands back the entry with the smallest number first.
         private sealed class MinHeap
         {
             private readonly List<(float key, int value)> items = new List<(float, int)>();
             public int Count => items.Count;
             public void Clear() => items.Clear();
 
+            // Adds an entry.
             public void Push(int value, float key)
             {
                 items.Add((key, value));
@@ -98,6 +105,7 @@ namespace Takeover.AI
                 }
             }
 
+            // Takes out the entry with the smallest number.
             public int Pop()
             {
                 int result = items[0].value;

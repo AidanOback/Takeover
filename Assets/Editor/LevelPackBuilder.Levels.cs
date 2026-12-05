@@ -2,17 +2,20 @@ using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
-// The three levels of the level pack. Heights are walkable tops; +Z is forward through every level.
+// The three levels after the tutorial. Heights are walkable tops; +Z is forward through every level.
 // Layout rules the possessed-body AI needs: gaps a player must jump stay under ~3 m, steps up under ~1.2 m,
-// beams at least 1.4 m wide, and no jump from one moving platform straight onto another.
+// beams at least 1.4 m wide, and no jump from one moving platform straight onto another. Plank stairs are
+// 1 m per step and start and end on whole metres (its map is a 1 m grid: each step needs a point in its middle).
 public static partial class LevelPackBuilder
 {
     private static readonly Color Red = new Color(1f, 0.12f, 0.12f), Blue = new Color(0.1f, 0.35f, 1f), Yellow = new Color(1f, 0.8f, 0.05f);
+    private static readonly Color Green = new Color(0.15f, 0.9f, 0.3f), Orange = new Color(1f, 0.45f, 0.08f), White = new Color(0.9f, 0.95f, 1f);
 
-    // ================================================================== LEVEL 2: SKYLINE (parkour)
-    // Built for 2+. A timed dash, two towers whose plates raise each other's steps, and two cubes at the end
-    // of two side routes.
-    public static void BuildLevel2()
+    // ================================================================== LEVEL 1: SKYLINE (parkour, 3+)
+    // Built for three, so nobody can tell who is possessed by counting, but two can finish it: the stepping
+    // stones want two plates held (a weight stone lies next to them and counts as one), the towers' plates raise
+    // each other's steps, and two cubes wait at the end of two side routes. Its ghosts fly through rings.
+    public static void BuildSkyline()
     {
         var t = new Theme { name = "Skyline" };
         t.deck = Mat(t, "Deck", new Color(0.80f, 0.77f, 0.70f));
@@ -30,10 +33,12 @@ public static partial class LevelPackBuilder
         t.wall = Mat(t, "Tower", new Color(0.36f, 0.45f, 0.62f));
         t.extra = Mat(t, "Cloud", new Color(0.88f, 0.92f, 1f), 0.2f);
 
-        Begin(Level2Path, "Level 2", t);
-        course.levelName = "LEVEL 2  •  SKYLINE";
+        Begin(SkylinePath, "Skyline", t);
+        course.levelName = "LEVEL 1  •  SKYLINE";
         course.lavaSurfaceY = -12f; course.voidY = -5f;
-        course.designedPlayers = 2;
+        course.designedPlayers = 3;
+        var ghost = course.GetComponent<GhostPuzzleManager>();
+        ghost.allowSwitches = false; ghost.allowWisps = false; ghost.rings = 6;
         course.titleColor = new Color(0.45f, 0.8f, 1f);
         Atmosphere(new Color(0.62f, 0.78f, 0.95f), 70, 300, new Color(0.68f, 0.78f, 0.95f), new Color(0.62f, 0.66f, 0.76f), new Color(0.50f, 0.52f, 0.62f));
         Sky(new Color(0.45f, 0.58f, 0.85f), new Color(0.80f, 0.86f, 0.96f), 1.15f);
@@ -54,15 +59,18 @@ public static partial class LevelPackBuilder
         Mover("Moving platform 1", V(-3.5f, 2.4f, 47.5f), 3, 3, V(7, 0, 0), 5f);
         Solid("Hop 6", V(0, 2.8f, 52.8f), 3, 3);
 
-        // ---------- Checkpoint 1 + section 2: the timed dash
+        // ---------- Checkpoint 1 + section 2: the stepping stones
+        // They exist while both plates on this side are held, or the crank on the far side (it counts for two).
+        // Three players: two hold, one crosses and takes the crank. Two players: the weight stone holds a plate.
         Deck("Checkpoint 1 deck", V(0, 3, 62), 14, 12);
         Check("Checkpoint 1", V(0, 3, 62), 14, 12);
-        var timer = Plate("Timer plate", V(-4, 3, 65.5f));
-        timer.lingerSeconds = 7f; timer.idleText = "TIMED SWITCH";
+        var stonesLeft = Plate("Left plate", V(-4.6f, 3, 65.6f));
+        var stonesRight = Plate("Right plate", V(4.6f, 3, 65.6f));
+        Stone(V(0, 3, 63.2f));
         Deck("Landing deck", V(0, 4, 105), 24, 10);
         var crank1 = Crank("Crank 1", V(3.5f, 4, 101.5f));
-        Bridge("Dash stones", new CoopDevice[] { timer, crank1 }, Enumerable.Range(0, 8)
-            .Select(i => (V(i % 2 == 0 ? -1.2f : 1.2f, 3f + 0.125f * (i + 1), 70.6f + 3.7f * i), V(2.2f, 0.5f, 2.2f))).ToArray());
+        Bridge("Stepping stones", new CoopDevice[] { stonesLeft, stonesRight, crank1, crank1 }, Enumerable.Range(0, 8)
+            .Select(i => (V(i % 2 == 0 ? -1.2f : 1.2f, 3f + 0.125f * (i + 1), 70.6f + 3.7f * i), V(2.2f, 0.5f, 2.2f))).ToArray(), 2);
 
         // ---------- Checkpoint 2 + section 3: twin towers
         Check("Checkpoint 2", V(0, 4, 105), 24, 10);
@@ -146,17 +154,25 @@ public static partial class LevelPackBuilder
             Deco("High cloud", p, V(s * 1.8f, 1.6f, s), T.extra);
         }
 
-        End(Level2Path);
+        End(SkylinePath);
     }
 
-    // ================================================================== LEVEL 3: THE VAULT (puzzle, 4+)
-    // Four rooms, each needing most of the team at once: weigh in together, hold four corners, read out a code
-    // to the people at the plates, and pass the bridge down a chain of cranks.
-    public static void BuildLevel3()
+    // ================================================================== LEVEL 2: THE VAULT (puzzle room, 4+)
+    // One big room and no path through it. Three key fragments sit on three towers, and the vault door in the
+    // north wall wants all three. A tower's stairs only exist while four plates are held (the lamps at the foot of
+    // the stairs show which four), so four players need the weight stone as a fifth pair of feet, and somebody has
+    // to stay up on each tower they climb:
+    //   Stairs I    RED + GREEN + YELLOW + ORANGE            -> key I, and the BLUE plate on top of tower I
+    //   Stairs II   BLUE + GREEN + YELLOW + ORANGE           -> key II, and the WHITE plate on top of tower II
+    //   Stairs III  BLUE + WHITE + RED + ORANGE, never GREEN -> key III
+    // Nothing kills here except the furnace pit in the middle: stairs that vanish drop people onto the floor.
+    // The possessed body's AI doesn't shove anyone in this level (aiMischiefOnly). It lets go of plates, stands on
+    // GREEN while someone is on stairs III, and takes keys back out of the door. The pit is how the team gets rid of it.
+    public static void BuildVault()
     {
         var t = new Theme { name = "Vault" };
-        t.deck = Mat(t, "Deck", new Color(0.20f, 0.28f, 0.32f));
-        t.block = Mat(t, "Block", new Color(0.17f, 0.24f, 0.29f));
+        t.deck = Mat(t, "Deck", new Color(0.22f, 0.30f, 0.34f));
+        t.block = Mat(t, "Block", new Color(0.30f, 0.40f, 0.46f));
         t.under = Mat(t, "Underside", new Color(0.08f, 0.12f, 0.14f));
         t.trim = Mat(t, "Trim", new Color(0.15f, 0.95f, 0.85f), 1.5f);
         t.dark = Mat(t, "DarkMetal", new Color(0.09f, 0.11f, 0.14f), 0, 0.5f);
@@ -167,131 +183,137 @@ public static partial class LevelPackBuilder
         t.finish = Mat(t, "Finish", new Color(0.12f, 0.95f, 0.4f), 1.4f);
         t.mover = Mat(t, "MovingPlatform", new Color(0.5f, 0.42f, 0.7f));
         t.pedestal = Mat(t, "Pedestal", new Color(0.22f, 0.26f, 0.32f));
-        t.wall = Mat(t, "VaultWall", new Color(0.09f, 0.13f, 0.16f));
+        t.wall = Mat(t, "VaultWall", new Color(0.13f, 0.19f, 0.23f));
         t.extra = Mat(t, "WallStrip", new Color(0.1f, 0.7f, 0.75f), 1.2f);
+        var furnace = Mat(t, "Furnace", new Color(1f, 0.42f, 0.1f), 1.8f);
 
-        Begin(Level3Path, "Level 3", t);
-        course.levelName = "LEVEL 3  •  THE VAULT";
-        course.lavaSurfaceY = -14f; course.voidY = -6f;
+        const float pitY = -4f, towerY = 4.2f, wallTop = 15f;
+        Begin(VaultPath, "Vault", t, -8f);
+        course.levelName = "LEVEL 2  •  THE VAULT";
+        course.lavaSurfaceY = pitY; course.voidY = -40f;
         course.designedPlayers = 4;
+        course.aiMischiefOnly = true;
         course.titleColor = new Color(0.3f, 1f, 0.9f);
-        Atmosphere(new Color(0.03f, 0.07f, 0.09f), 30, 135, new Color(0.26f, 0.36f, 0.40f), new Color(0.20f, 0.27f, 0.31f), new Color(0.10f, 0.16f, 0.19f));
+        // Indoors: the ghost's rings, switches and wisps stay inside the room.
+        var ghost = course.GetComponent<GhostPuzzleManager>();
+        ghost.areaCenter = V(0, 7.5f, 22); ghost.areaSize = V(42, 13, 42);
+        Atmosphere(new Color(0.04f, 0.09f, 0.11f), 55, 180, new Color(0.50f, 0.60f, 0.64f), new Color(0.40f, 0.48f, 0.52f), new Color(0.22f, 0.29f, 0.32f));
         Sky(new Color(0.05f, 0.12f, 0.14f), new Color(0.02f, 0.04f, 0.05f), 0.2f);
-        Sun(new Vector3(70, 20, 0), new Color(0.65f, 0.85f, 0.95f), 0.55f);
+        Sun(new Vector3(72, 20, 0), new Color(0.7f, 0.88f, 0.95f), 0.85f);
 
-        // ---------- Room 1: the Scale
-        Deck("Start deck", V(0, 0, -1), 18, 16);
-        Check("Checkpoint 0 (start)", V(0, 0, -1), 18, 16, -3.5f);
-        Spawns(V(0, 0, -5));
-        var scale = Plate("The Scale", V(0, 0, 3.5f), 5, 4);
-        scale.requiredBodies = 3; scale.idleText = "THE SCALE";
-        Deck("Room 2 deck", V(0, 0, 37), 14, 12);
-        var crankA = Crank("Crank A", V(-5, 0, 33.5f));
-        Bridge("Scale bridge", new CoopDevice[] { scale, crankA }, LineZ(0, 0, 7, 31, 8, 3));
-        PointLight(scenery, V(0, 6, 0), new Color(0.5f, 0.9f, 1f), 24, 2.2f);
+        // ---------- The room: one floor with a furnace pit in the middle (x -3.5..3.5, z 18.5..25.5)
+        Solid("Floor south", V(0, 0, 9.25f), 44, 18.5f, T.deck);
+        Solid("Floor north", V(0, 0, 34.75f), 44, 18.5f, T.deck);
+        Solid("Floor west", V(-12.75f, 0, 22), 18.5f, 7, T.deck);
+        Solid("Floor east", V(12.75f, 0, 22), 18.5f, 7, T.deck);
+        Solid("Vault floor", V(0, 0, 48.5f), 10, 9, T.deck);
+        Check("Checkpoint 0 (start)", V(0, 0, 4.5f), 14, 8, 4);
+        Spawns(V(0, 0, 5));
+        // Walls and the lid are solid but belong to the scenery, so the AI's route map stays the floor and the towers.
+        float wallMid = (wallTop - 1f) / 2f, wallHigh = wallTop + 1f;
+        Box("Wall south", scenery, V(0, wallMid, -0.5f), V(46, wallHigh, 1), T.wall);
+        Box("Wall west", scenery, V(-22.5f, wallMid, 22), V(1, wallHigh, 46), T.wall);
+        Box("Wall east", scenery, V(22.5f, wallMid, 22), V(1, wallHigh, 46), T.wall);
+        Box("Wall north left", scenery, V(-12.25f, wallMid, 44.5f), V(20.5f, wallHigh, 1), T.wall);
+        Box("Wall north right", scenery, V(12.25f, wallMid, 44.5f), V(20.5f, wallHigh, 1), T.wall);
+        Box("Wall over the door", scenery, V(0, (4.5f + wallTop) / 2f, 44.5f), V(4, wallTop - 4.5f, 1), T.wall);
+        Box("Vault wall west", scenery, V(-5.5f, wallMid, 49), V(1, wallHigh, 8), T.wall);
+        Box("Vault wall east", scenery, V(5.5f, wallMid, 49), V(1, wallHigh, 8), T.wall);
+        Box("Vault wall back", scenery, V(0, wallMid, 53.5f), V(12, wallHigh, 1), T.wall);
+        var lid = Box("Lid (invisible)", scenery, V(0, wallTop + 0.5f, 26.5f), V(46, 1, 55), T.wall);
+        Object.DestroyImmediate(lid.GetComponent<MeshRenderer>());
+        Object.DestroyImmediate(lid.GetComponent<MeshFilter>());
 
-        // ---------- Room 2: Four Corners
-        Check("Checkpoint 1", V(0, 0, 37), 14, 12);
-        var corners = new CoopDevice[4];
-        int corner = 0;
-        foreach (float z in new[] { 33.5f, 40.5f })
-        foreach (float x in new[] { -10f, 10f })
+        // The furnace pit: the one place in here that kills, and where a possessed body can be thrown out.
+        var lava = Deco("Furnace", V(0, pitY - 0.5f, 22), V(7, 1, 7), furnace);
+        GameObjectUtility.SetStaticEditorFlags(lava, 0);
+        lava.AddComponent<LavaSurface>();
+        foreach (var (pos, size) in new[]
         {
-            Solid("Corner pillar", V(x, 0.4f, z), 3, 3);
-            corners[corner] = Plate("Corner " + (corner + 1), V(x, 0.4f, z));
-            corner++;
+            (V(0, 0.04f, 18.3f), V(7.8f, 0.08f, 0.4f)), (V(0, 0.04f, 25.7f), V(7.8f, 0.08f, 0.4f)),
+            (V(-3.7f, 0.04f, 22), V(0.4f, 0.08f, 7f)), (V(3.7f, 0.04f, 22), V(0.4f, 0.08f, 7f)),
+        })
+            Deco("Pit edge", pos, size, T.warning);
+        PointLight(scenery, V(0, -1.5f, 22), new Color(1f, 0.45f, 0.12f), 16, 3f);
+
+        // ---------- Three towers, each with a key fragment on top
+        Solid("Tower I", V(-16.5f, towerY, 9.5f), 5, 5, T.block);
+        Solid("Tower II", V(16.5f, towerY, 9.5f), 5, 5, T.block);
+        Solid("Tower III", V(0, towerY, 35), 4, 4, T.block);
+        Key(1, V(-16.5f, towerY, 11.2f));
+        Key(2, V(16.5f, towerY, 11.2f));
+        Key(3, V(0, towerY, 35));
+        Sign(signs, V(-16.5f, towerY + 3.4f, 9.5f), "I", 0.2f, new Color(0.6f, 1f, 0.95f), 60);
+        Sign(signs, V(16.5f, towerY + 3.4f, 9.5f), "II", 0.2f, new Color(0.6f, 1f, 0.95f), 60);
+        Sign(signs, V(0, towerY + 3.4f, 35), "III", 0.2f, new Color(0.6f, 1f, 0.95f), 60);
+
+        // ---------- Six plates: four on the floor, one on top of tower I, one on top of tower II
+        var red = Plate("Red plate", V(-10, 0, 34), 2.4f, 2.4f, Red);
+        var green = Plate("Green plate", V(13, 0, 27.5f), 2.4f, 2.4f, Green);
+        var yellow = Plate("Yellow plate", V(-13, 0, 22), 2.4f, 2.4f, Yellow);
+        var orange = Plate("Orange plate", V(0, 0, 13), 2.4f, 2.4f, Orange);
+        var blue = Plate("Blue plate", V(-17.4f, towerY, 8.6f), 2.2f, 2.2f, Blue);
+        var white = Plate("White plate", V(17.4f, towerY, 8.6f), 2.2f, 2.2f, White);
+        red.idleText = "RED"; green.idleText = "GREEN"; yellow.idleText = "YELLOW"; orange.idleText = "ORANGE";
+        blue.idleText = "BLUE"; white.idleText = "WHITE";
+        // The fifth pair of feet. It starts by the door everyone came in through.
+        Stone(V(5, 0, 5.5f));
+
+        // ---------- The stairs (plank steps, 0.5 m each: hop up them)
+        var stairs1 = Bridge("Stairs I", new CoopDevice[] { red, green, yellow, orange }, LineX(9.5f, 0, -7f, -14f, 7, 2.6f, towerY), 4);
+        var stairs2 = Bridge("Stairs II", new CoopDevice[] { blue, green, yellow, orange }, LineX(9.5f, 0, 7f, 14f, 7, 2.6f, towerY), 4);
+        var stairs3 = Bridge("Stairs III", new CoopDevice[] { blue, white, red, orange }, LineX(35, 0, 9f, 2f, 7, 2.6f, towerY), 4);
+        stairs3.blockers = new CoopDevice[] { green };
+        Board("Lamps for stairs I", V(-5.4f, 0, 12.2f), true, stairs1);
+        Board("Lamps for stairs II", V(5.4f, 0, 12.2f), true, stairs2);
+        Board("Lamps for stairs III", V(10.6f, 0, 37.7f), true, stairs3);
+
+        // ---------- The vault door and what is behind it
+        course.vaultDoor = Box("Vault door", root, V(0, 2.25f, 44.5f), V(4, 4.5f, 0.8f), T.dark).transform;
+        Deco("Door frame left", V(-2.2f, 2.4f, 43.95f), V(0.3f, 4.8f, 0.2f), T.trim);
+        Deco("Door frame right", V(2.2f, 2.4f, 43.95f), V(0.3f, 4.8f, 0.2f), T.trim);
+        Deco("Door frame top", V(0, 4.7f, 43.95f), V(4.7f, 0.3f, 0.2f), T.trim);
+        string[] numerals = { "I", "II", "III" };
+        for (int k = 0; k < 3; k++)
+        {
+            float x = -7f + k * 1.8f;
+            Socket("Vault socket " + numerals[k], V(x, 0, 42.6f), (byte)(HotbarItems.KeyFragment1 + k), 1);
+            Sign(signs, V(x, 2.3f, 42.6f), numerals[k], 0.11f, new Color(1f, 0.85f, 0.4f));
         }
-        var cornerLock = Latch("Corner lock", V(3.4f, 0, 41.6f), corners, 5f, "HOLD ALL FOUR CORNERS");
-        Deck("Room 3 deck", V(0, 0, 69), 18, 16);
-        Bridge("Corner bridge", new CoopDevice[] { cornerLock }, LineZ(0, 0, 43, 61, 6, 3));
-        PointLight(scenery, V(0, 6, 37), new Color(0.5f, 0.9f, 1f), 24, 2.2f);
+        Finish(V(0, 0, 49.5f), 52.4f);
 
-        // ---------- Room 3: the Signal
-        Check("Checkpoint 2", V(0, 0, 69), 18, 16);
-        Solid("Control island", V(-15.5f, 0, 69.5f), 7, 11, T.deck);
-        Box("Signal wall", geo, V(-12.3f, 2.75f, 69.5f), V(0.5f, 5.5f, 11.4f), T.gate);
-        Solid("Control stone 1", V(-11.5f, 0, 79.5f), 2.4f, 2.4f);
-        Solid("Control stone 2", V(-15.5f, 0, 78.6f), 2.4f, 2.4f);
-        Solid("Red stone", V(-6.5f, 0, 80.2f), 2.4f, 2.4f);
-        Solid("Red island", V(-7, 0, 87), 6, 6, T.deck);
-        Solid("Blue stone", V(6.5f, 0, 80.2f), 2.4f, 2.4f);
-        Solid("Blue island", V(7, 0, 87), 6, 6, T.deck);
-        Solid("Yellow island", V(14.5f, 0, 69), 6, 6, T.deck);
-        var redPlate = Plate("Red plate", V(-7, 0, 87), 2.4f, 2.4f, Red);
-        var bluePlate = Plate("Blue plate", V(7, 0, 87), 2.4f, 2.4f, Blue);
-        var yellowPlate = Plate("Yellow plate", V(14.5f, 0, 69), 2.4f, 2.4f, Yellow);
-        var readerPlate = Plate("Reader plate", V(-16.6f, 0, 69.5f));
-        redPlate.idleText = "RED"; bluePlate.idleText = "BLUE"; yellowPlate.idleText = "YELLOW";
-        var lamps = Enumerable.Range(0, 5).Select(i => V(-12.75f, 2.6f, 73.5f - i * 2f)).ToArray();
-        var signal = Sequence("Signal lock", V(4.6f, 0, 75.4f), new[] { redPlate, bluePlate, yellowPlate }, 5, 6f, lamps);
-        // Four people: one on the reader's plate in front of the lamps (they are dark until then), and one
-        // standing by each colour. Nobody can run between the plates, and nobody can read the code and leave.
-        signal.reader = readerPlate; signal.mannedRadius = 4.3f;
-        Deck("Room 4 deck", V(0, 0, 102), 16, 14);
-        Bridge("Signal bridge", new CoopDevice[] { signal }, LineZ(0, 0, 77, 95, 6, 3));
-        PointLight(scenery, V(0, 6, 69), new Color(0.5f, 0.9f, 1f), 26, 2.2f);
-        PointLight(scenery, V(-16.5f, 4, 69.5f), new Color(0.6f, 0.9f, 1f), 12, 1.6f);
-        PointLight(scenery, V(0, 5, 87), new Color(0.6f, 0.8f, 1f), 20, 1.6f);
-
-        // ---------- Room 4: the Chain
-        Check("Checkpoint 3", V(0, 0, 102), 16, 14);
-        var chain1 = Crank("Chain crank 1", V(-4, 0, 107));
-        Solid("Chain island 1", V(0, 0, 124), 6, 6, T.deck);
-        var chain2 = Crank("Chain crank 2", V(-2.1f, 0, 125.6f));
-        Solid("Chain island 2", V(0, 0, 142), 6, 6, T.deck);
-        var chain3 = Crank("Chain crank 3", V(-2.1f, 0, 143.6f));
-        Deck("Final deck", V(0, 0, 165), 16, 16);
-        var master = Plate("Master plate", V(5, 0, 160.5f));
-        master.idleText = "MASTER PLATE";
-        Bridge("Chain bridge 1", new CoopDevice[] { chain1, master }, LineZ(0, 0, 109, 121, 4, 3));
-        Bridge("Chain bridge 2", new CoopDevice[] { chain2, master }, LineZ(0, 0, 127, 139, 4, 3));
-        Bridge("Chain bridge 3", new CoopDevice[] { chain3, master }, LineZ(0, 0, 145, 157, 4, 3));
-        PointLight(scenery, V(0, 6, 102), new Color(0.5f, 0.9f, 1f), 24, 2.2f);
-        PointLight(scenery, V(0, 5, 133), new Color(0.5f, 0.9f, 1f), 22, 1.8f);
-        PointLight(scenery, V(0, 6, 165), new Color(0.5f, 0.9f, 1f), 26, 2.2f);
-        Finish(V(0, 0, 167.5f), 172.2f);
-
-        // ---------- Scenery: the vault itself. No colliders: nobody can reach the walls.
-        Deco("Vault wall left", V(-36, 2, 82), V(2, 44, 220), T.wall);
-        Deco("Vault wall right", V(36, 2, 82), V(2, 44, 220), T.wall);
-        Deco("Vault wall back", V(0, 2, -27), V(74, 44, 2), T.wall);
-        Deco("Vault wall front", V(0, 2, 191), V(74, 44, 2), T.wall);
-        Deco("Vault ceiling", V(0, 24, 82), V(74, 2, 220), T.wall);
-        Deco("Vault floor", V(0, -20, 82), V(74, 2, 220), T.wall);
-        for (int i = 0; i < 12; i++)
+        // ---------- Light and trim. Nothing here has a collider.
+        foreach (var (x, z) in new[] { (-13f, 9f), (13f, 9f), (-13f, 34f), (13f, 34f), (0f, 3f), (0f, 41f) })
         {
-            float z = -18f + i * 18f;
-            foreach (float x in new[] { -34.6f, 34.6f })
+            Deco("Lamp cable", V(x, 12f, z), V(0.08f, 6f, 0.08f), T.dark);
+            Deco("Lamp", V(x, 8.8f, z), V(1.2f, 0.4f, 1.2f), T.extra);
+            PointLight(scenery, V(x, 8.2f, z), new Color(0.6f, 0.93f, 1f), 30, 3.2f);
+        }
+        for (int i = 0; i < 6; i++)
+        {
+            float z = 4f + i * 7.2f;
+            foreach (float x in new[] { -21.85f, 21.85f })
             {
-                Deco("Rib", V(x, 2, z), V(1.2f, 44, 2.2f), T.gate);
-                Deco("Rib strip", V(x - Mathf.Sign(x) * 0.65f, 2, z), V(0.12f, 40, 0.5f), T.extra);
+                Deco("Rib", V(x, wallMid, z), V(0.5f, wallHigh, 1.6f), T.gate);
+                Deco("Rib strip", V(x - Mathf.Sign(x) * 0.28f, 6, z), V(0.08f, 11, 0.4f), T.extra);
             }
-            Deco("Ceiling rib", V(0, 22.6f, z), V(70, 1.2f, 2.2f), T.gate);
+            Deco("Girder", V(0, 13.6f, z), V(44, 0.7f, 0.9f), T.gate);
         }
-        foreach (float z in new[] { 31f, 61f, 95f })
+        for (int i = 0; i < 6; i++)
         {
-            Deco("Arch post", V(-24, 1, z), V(1.4f, 42, 1.4f), T.gate);
-            Deco("Arch post", V(24, 1, z), V(1.4f, 42, 1.4f), T.gate);
-            Deco("Arch beam", V(0, 11, z), V(49.4f, 1.2f, 1.4f), T.gate);
-            Deco("Arch strip", V(0, 10.3f, z), V(46, 0.12f, 0.6f), T.extra);
+            float x = -18f + i * 7.2f;
+            Deco("Rib", V(x, wallMid, 0.15f), V(1.6f, wallHigh, 0.5f), T.gate);
+            if (Mathf.Abs(x) > 4f) Deco("Rib", V(x, wallMid, 43.85f), V(1.6f, wallHigh, 0.5f), T.gate);
         }
-        var random = new System.Random(5);
-        for (int i = 0; i < 30; i++)
-        {
-            float side = i % 2 == 0 ? -1 : 1;
-            float x = side * (22f + (float)random.NextDouble() * 11f), z = -20f + (float)random.NextDouble() * 205f;
-            float top = -16f + (float)random.NextDouble() * 12f, w = 2f + (float)random.NextDouble() * 3f;
-            Deco("Vault block", V(x, (top - 20f) / 2f, z), V(w, top + 20f, w), T.block);
-            if (i % 3 == 0) Deco("Block light", V(x, top + 0.1f, z), V(w * 0.5f, 0.2f, w * 0.5f), T.extra);
-        }
+        Deco("Floor line", V(0, 0.02f, 8.2f), V(14, 0.04f, 0.2f), T.trim);
 
-        End(Level3Path);
+        End(VaultPath);
     }
 
-    // ================================================================== LEVEL 4: THE FOUNDRY (puzzle, 4+)
+    // ================================================================== LEVEL 3: THE FOUNDRY (puzzle, 4+)
     // Two pairs open each other's bridges, the team runs three cubes back to the gate, and two people on the
     // galleries hold the floor up for two people below them.
-    public static void BuildLevel4()
+    public static void BuildFoundry()
     {
         var t = new Theme { name = "Foundry" };
         t.deck = Mat(t, "Deck", new Color(0.30f, 0.27f, 0.26f));
@@ -311,8 +333,8 @@ public static partial class LevelPackBuilder
         t.glass = Glass(t, "Glass", new Color(0.6f, 0.85f, 1f, 0.22f));
 
         const float lavaY = -3f;
-        Begin(Level4Path, "Level 4", t, lavaY - 3f);
-        course.levelName = "LEVEL 4  •  THE FOUNDRY";
+        Begin(FoundryPath, "Foundry", t, lavaY - 3f);
+        course.levelName = "LEVEL 3  •  THE FOUNDRY";
         course.lavaSurfaceY = lavaY; course.voidY = -40f;
         course.designedPlayers = 4;
         course.titleColor = new Color(1f, 0.6f, 0.2f);
@@ -437,6 +459,6 @@ public static partial class LevelPackBuilder
         for (int i = 0; i < 7; i++)
             PointLight(scenery, V(i % 2 == 0 ? -20 : 20, lavaY + 2.5f, -4 + i * 24), new Color(1f, 0.42f, 0.1f), 30f, 3f);
 
-        End(Level4Path);
+        End(FoundryPath);
     }
 }

@@ -1,6 +1,7 @@
 using Unity.Netcode;
 using UnityEngine;
 
+// Switches your own player between normal play and ghost mode when the AI takes or returns your body.
 public class PlayerPossession : NetworkBehaviour
 {
     [Header("Ghost")]
@@ -23,17 +24,19 @@ public class PlayerPossession : NetworkBehaviour
 
     private bool isGhost;
 
+    // Every frame: make sure we are listening to the possession manager, which can appear after the player does.
     private void Update()
     {
         // The possession manager is spawned by the host when the game starts, which can be after this player.
         if (IsSpawned && manager != PossessionManager.Instance) Bind();
         if (manager == null) return;
-        if (TutorialCourse.Instance == null && GhostPuzzleManager.Instance == null && IsOwner && isGhost && !GameplayInput.Blocked &&
+        if (TutorialCourse.Instance == null && GhostPuzzleManager.Instance == null && Team.IsMine(this) && isGhost && !GameplayInput.Blocked &&
             UnityEngine.InputSystem.Keyboard.current != null &&
             UnityEngine.InputSystem.Keyboard.current.fKey.wasPressedThisFrame)
             manager.FinishGhostTaskRpc();
     }
 
+    // Runs when the player appears on the network: remember where the ghost camera normally sits.
     public override void OnNetworkSpawn()
     {
         if (ghostRig != null)
@@ -57,6 +60,7 @@ public class PlayerPossession : NetworkBehaviour
         CheckPossessionState();
     }
 
+    // Stops listening to the possession manager.
     private void Unbind()
     {
         if (manager != null)
@@ -69,6 +73,7 @@ public class PlayerPossession : NetworkBehaviour
 
     public override void OnNetworkDespawn() => Unbind();
 
+    // The possession moved to a new stage (countdown, possessed, over).
     private void OnPossessionPhaseChanged(
         PossessionManager.PossessionPhase previous,
         PossessionManager.PossessionPhase current)
@@ -76,6 +81,7 @@ public class PlayerPossession : NetworkBehaviour
         CheckPossessionState();
     }
 
+    // The possessed player changed.
     private void OnPossessedPlayerChanged(
         ulong previous,
         ulong current)
@@ -83,10 +89,11 @@ public class PlayerPossession : NetworkBehaviour
         CheckPossessionState();
     }
 
+    // Works out whether this player should be a ghost right now, and switches if needed.
     private void CheckPossessionState()
     {
         // Only control ghost mode for THIS computer's player.
-        if (!IsOwner || manager == null)
+        if (!Team.IsMine(this) || manager == null)
             return;
 
         bool shouldBeGhost =
@@ -103,6 +110,7 @@ public class PlayerPossession : NetworkBehaviour
         }
     }
 
+    // Become a ghost: the camera lifts out of the body and you fly it around.
     private void EnterGhostMode()
     {
         if (FaceEditor.IsOpen)
@@ -129,6 +137,7 @@ public class PlayerPossession : NetworkBehaviour
         ghostMovement.SetGhostEnabled(true);
     }
 
+    // Back in the body: the camera returns and normal controls come back.
     private void ExitGhostMode()
     {
         isGhost = false;
@@ -147,6 +156,7 @@ public class PlayerPossession : NetworkBehaviour
         SetNormalControls(true);
     }
 
+    // Switches walking and looking on or off.
     private void SetNormalControls(bool enabled)
     {
         // With an AI brain on the body, movement stays on and the AI drives it instead of the keyboard.

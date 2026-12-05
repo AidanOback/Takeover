@@ -2,13 +2,13 @@ using UnityEngine;
 
 namespace Takeover.AI
 {
-    // Turns what the possessed-body AI wants into input a person could have produced.
-    //   Facing:   the yaw moves like a hand on a mouse. Something new to look at is noticed after a short
-    //             reaction time and reached with a quick bell-shaped flick that slightly overshoots and
-    //             corrects. Moving things are followed smoothly, and when standing still the view drifts a little.
-    //   Keys:     movement is WASD: one of eight directions relative to the facing, at full speed or not at
-    //             all, and every key is held at least as long as a quick tap. Near a small target it taps.
-    //   Gestures: a 360, hops, a strafe dance and a head shake are short programs layered on top.
+    // Turns what the AI wants to do into key presses and mouse movement a real person could have made.
+    // Turning:  the view moves like a hand on a mouse. It notices something new after a short delay, gets
+    // there with one quick movement that goes a little too far and then corrects. Things that
+    // move are followed smoothly, and when standing still the view wanders a little.
+    // Keys:     walking uses W, A, S and D: one of eight directions, a key is either down or it is not, and
+    // no key is held for less than a quick tap. Close to a small target it taps instead of holding.
+    // Gestures: a full spin, hops, a side-to-side dance and a head shake are short canned moves on top.
     public sealed class HumanMotor
     {
         public Vector2 MoveInput { get; private set; }
@@ -19,12 +19,13 @@ namespace Takeover.AI
         public string ProgramName => program == Program.None ? "" : program.ToString();
         public string KeysText => key < 0 ? "-" : KeyNames[key];
 
+        // A canned move the body is in the middle of: none, a spin, some hops, a side-to-side dance, or a head shake.
         private enum Program { None, Spin, Hops, StrafeDance, HeadShake }
         private static readonly string[] KeyNames = { "W", "W+D", "D", "S+D", "S", "S+A", "A", "W+A" };
         private const float MinKeyHold = 0.06f;
         private const int NoOverride = -2;
 
-        // Intent for this frame. The AI sets it; Tick consumes and clears it.
+        // What the AI asked for this frame. Tick uses it and then forgets it.
         private Vector3 moveDirection;
         private bool moveSet, movePrecise, sprintWanted, jumpWanted, lookSet;
         private float tapDistance = -1f, lookYawWanted;
@@ -48,12 +49,14 @@ namespace Takeover.AI
         private int programCount, programSide;
         private bool programAirborne, twoSwipeSpin;
 
+        // Starts the motor facing a given direction.
         public HumanMotor(float yaw)
         {
             noiseSeed = Random.Range(0f, 500f);
             Reset(yaw);
         }
 
+        // Back to a clean start, facing a given direction.
         public void Reset(float yaw)
         {
             Yaw = restYaw = settledTarget = Mathf.Repeat(yaw, 360f);
@@ -90,6 +93,7 @@ namespace Takeover.AI
             if (moveSet) tapDistance = Mathf.Max(0f, distance);
         }
 
+        // Stop walking.
         public void Stop()
         {
             moveSet = false;
@@ -98,6 +102,7 @@ namespace Takeover.AI
 
         public void RequestJump() => jumpWanted = true;
 
+        // Turn to look at a point in the world.
         public void LookAt(Vector3 from, Vector3 point)
         {
             Vector3 direction = point - from;
@@ -105,12 +110,14 @@ namespace Takeover.AI
             if (direction.sqrMagnitude > 0.01f) LookYaw(YawOf(direction));
         }
 
+        // Turn to face a compass direction (in degrees).
         public void LookYaw(float yaw)
         {
             lookYawWanted = yaw;
             lookSet = true;
         }
 
+        // How many degrees the body is turned away from a direction.
         public float FacingError(Vector3 worldDirection)
         {
             worldDirection.y = 0f;
@@ -121,6 +128,7 @@ namespace Takeover.AI
 
         // ---------------- Gestures ----------------
 
+        // Start a full spin on the spot.
         public void PlaySpin(float direction, float duration)
         {
             Begin(Program.Spin, Mathf.Clamp(duration, 0.3f, 1.6f));
@@ -129,6 +137,7 @@ namespace Takeover.AI
             twoSwipeSpin = programEnd - programStart > 0.55f && Random.value < 0.6f;
         }
 
+        // Start a number of hops.
         public void PlayHops(int count)
         {
             Begin(Program.Hops, 1.1f * Mathf.Max(1, count) + 1f);
@@ -137,6 +146,7 @@ namespace Takeover.AI
             programAirborne = false;
         }
 
+        // Start stepping left and right a few times.
         public void PlayStrafeDance(int swaps)
         {
             Begin(Program.StrafeDance, 3f);
@@ -145,6 +155,7 @@ namespace Takeover.AI
             programSegmentEnds = Time.time + Random.Range(0.14f, 0.24f);
         }
 
+        // Start shaking the view left and right.
         public void PlayHeadShake(int swings)
         {
             programAmplitude = Random.Range(16f, 28f);
@@ -152,6 +163,7 @@ namespace Takeover.AI
             Begin(Program.HeadShake, Mathf.Max(2, swings) * programPeriod * 0.5f);
         }
 
+        // Stop whatever canned move is running.
         public void Cancel()
         {
             if (program == Program.None) return;
@@ -159,6 +171,7 @@ namespace Takeover.AI
             settledTarget = restYaw = Yaw;
         }
 
+        // Common start for every canned move.
         private void Begin(Program kind, float duration)
         {
             program = kind;
@@ -172,6 +185,7 @@ namespace Takeover.AI
 
         // ---------------- Per frame ----------------
 
+        // Every frame: turn what the AI wants (walk there, look there, jump) into key presses and mouse movement that look like a person's.
         public void Tick(float dt, bool grounded, StyleValues style)
         {
             float now = Time.time;
@@ -218,6 +232,7 @@ namespace Takeover.AI
             ClearIntent();
         }
 
+        // Plays the current canned move for this frame.
         private void RunProgram(float now, bool grounded, ref int programKey, ref bool programTurns)
         {
             switch (program)
@@ -277,6 +292,7 @@ namespace Takeover.AI
             }
         }
 
+        // Ends a canned move and stays facing wherever it finished.
         private void FinishProgram()
         {
             program = Program.None;
@@ -284,6 +300,7 @@ namespace Takeover.AI
             yawVelocity = 0f;
         }
 
+        // Turns toward a direction the way a hand on a mouse does: a quick flick, then a small fix.
         private void TurnToward(float target, float dt, float now, bool moving)
         {
             if (flicking)
@@ -339,6 +356,7 @@ namespace Takeover.AI
             flicking = true;
         }
 
+        // For tiny distances a person taps the key instead of holding it. This switches the key on and off in short taps.
         private int TapGate(int desired, float now)
         {
             if (now >= tapPhaseEnds)
@@ -349,6 +367,7 @@ namespace Takeover.AI
             return tapPressing ? desired : -1;
         }
 
+        // Forgets what was asked this frame, ready for the next one.
         private void ClearIntent()
         {
             moveSet = false;
@@ -357,6 +376,7 @@ namespace Takeover.AI
             tapDistance = -1f;
         }
 
+        // How much the view wanders while standing still. People who look around more get more of it.
         private static float DriftAmplitude(StyleValues style) =>
             Mathf.Lerp(0.6f, 3.5f, Mathf.InverseLerp(5f, 70f, style.idleTurnRate));
 
@@ -376,6 +396,7 @@ namespace Takeover.AI
             return t * t * t * (10f - 15f * t + 6f * t * t);
         }
 
+        // A spin done as two mouse swipes with a short stop in between, like lifting the mouse.
         private static float TwoSwipes(float t)
         {
             if (t <= 0.5f) return 0.55f * MinJerk(t / 0.5f);

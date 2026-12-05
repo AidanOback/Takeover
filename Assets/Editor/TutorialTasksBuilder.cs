@@ -9,6 +9,7 @@ using UnityEngine.SceneManagement;
 // on the possession landing (one is used per player) and the beacon that leads the ghost to its switch.
 public static class TutorialTasksBuilder
 {
+    // Menu item: adds the tutorial's tasks (the ghost switch and its beacon) to the lobby scene.
     [MenuItem("Takeover/Add tutorial possession tasks")]
     public static void Build()
     {
@@ -90,6 +91,7 @@ public static class TutorialTasksBuilder
         return renderer;
     }
 
+    // Makes the glowing material for the ghost beacon.
     private static Material BeaconMaterial()
     {
         const string path = "Assets/Materials/Tutorial/GhostBeacon.mat";

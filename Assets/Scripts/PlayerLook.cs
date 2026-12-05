@@ -3,6 +3,7 @@ using UnityEngine.InputSystem;
 using Unity.Netcode;
 using UnityEngine.Rendering;
 
+// Looking around with the mouse in first person. Only runs for your own player.
 public class PlayerLook : NetworkBehaviour
 {
     [Header("Look Settings")]
@@ -20,15 +21,18 @@ public class PlayerLook : NetworkBehaviour
     private Renderer[] bodyRenderers;
     private ShadowCastingMode[] originalShadowModes;
 
+    // Finds the camera and the ears.
     private void Awake()
     {
         playerCamera = GetComponent<Camera>();
         audioListener = GetComponent<AudioListener>();
     }
 
+    // Runs when the player appears on the network. Other players' cameras are switched off on this machine.
     public override void OnNetworkSpawn()
     {
-        if (!IsOwner)
+        // Somebody else's body, or a bot's: nobody on this computer looks out of it.
+        if (!Team.IsMine(this))
         {
             playerCamera.enabled = false;
             audioListener.enabled = false;
@@ -42,6 +46,7 @@ public class PlayerLook : NetworkBehaviour
         }
     }
 
+    // Shows the body again when the player leaves the network.
     public override void OnNetworkDespawn()
     {
         SetFirstPersonBodyHidden(false);
@@ -49,6 +54,7 @@ public class PlayerLook : NetworkBehaviour
         originalShadowModes = null;
     }
 
+    // Hides your own body from your own camera, so you do not see the inside of your head.
     private void SetFirstPersonBodyHidden(bool hidden)
     {
         if (bodyRenderers == null) return;
@@ -57,6 +63,7 @@ public class PlayerLook : NetworkBehaviour
                 bodyRenderers[i].shadowCastingMode = hidden ? ShadowCastingMode.ShadowsOnly : originalShadowModes[i];
     }
 
+    // Looking is switched on.
     private void OnEnable()
     {
         SetFirstPersonBodyHidden(true);
@@ -66,6 +73,7 @@ public class PlayerLook : NetworkBehaviour
         }
     }
 
+    // Looking is switched off (you became a ghost, or a menu is open).
     private void OnDisable()
     {
         // The detached ghost camera can see the body again.
@@ -74,17 +82,19 @@ public class PlayerLook : NetworkBehaviour
         // off here (a teammate's body being removed) would freeze the local player's camera too.
     }
 
+    // Captures the mouse when the game starts.
     private void Start()
     {
-        if (IsOwner)
+        if (Team.IsMine(this))
         {
             LockCursor();
         }
     }
 
+    // Every frame: turn the body left and right and tilt the camera up and down with the mouse.
     private void Update()
     {
-        if (!IsOwner)
+        if (!Team.IsMine(this))
             return;
 
         if (!canLook || GameplayInput.Blocked || GameplayInput.LookFrozen)
@@ -93,8 +103,9 @@ public class PlayerLook : NetworkBehaviour
         if (!lookAction.action.enabled) lookAction.action.Enable();
         Vector2 lookInput = lookAction.action.ReadValue<Vector2>();
 
-        float mouseX = lookInput.x * mouseSensitivity;
-        float mouseY = lookInput.y * mouseSensitivity;
+        float mouseX = lookInput.x * mouseSensitivity * GameSettings.Sensitivity;
+        float mouseY = lookInput.y * mouseSensitivity * GameSettings.Sensitivity * GameSettings.LookY;
+        if (playerCamera != null && !Mathf.Approximately(playerCamera.fieldOfView, GameSettings.Fov)) playerCamera.fieldOfView = GameSettings.Fov;
 
         xRotation -= mouseY;
         xRotation = Mathf.Clamp(xRotation, -90f, 90f);
@@ -109,9 +120,10 @@ public class PlayerLook : NetworkBehaviour
 
     //Face Editor
 
+    // Switches mouse-look on or off and frees or captures the mouse to match.
     public void SetLookEnabled(bool enabled)
     {
-        if (!IsOwner)
+        if (!Team.IsMine(this))
             return;
 
         canLook = enabled;
@@ -126,12 +138,14 @@ public class PlayerLook : NetworkBehaviour
         }
     }
 
+    // Captures the mouse for looking around.
     private void LockCursor()
     {
         Cursor.lockState = CursorLockMode.Locked;
         Cursor.visible = false;
     }
 
+    // Frees the mouse for menus.
     private void UnlockCursor()
     {
         Cursor.lockState = CursorLockMode.None;

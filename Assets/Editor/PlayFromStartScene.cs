@@ -13,6 +13,7 @@ public static class PlayFromStartScene
     private const string MenuPath = "Takeover/Always play from the title screen";
     private const string PrefKey = "Takeover.PlayFromStartScene";
 
+    // Runs when the editor loads: apply the saved choice.
     static PlayFromStartScene()
     {
         EditorApplication.delayCall += Apply;
@@ -29,6 +30,7 @@ public static class PlayFromStartScene
         set => EditorPrefs.SetBool(PrefKey, value);
     }
 
+    // Menu item: switch "always start from the title screen" on or off.
     [MenuItem(MenuPath)]
     private static void Toggle()
     {
@@ -36,6 +38,7 @@ public static class PlayFromStartScene
         Apply();
     }
 
+    // Shows the tick next to the menu item.
     [MenuItem(MenuPath, true)]
     private static bool ToggleValidate()
     {
@@ -43,6 +46,7 @@ public static class PlayFromStartScene
         return true;
     }
 
+    // Tells the editor which scene Play should start from.
     private static void Apply()
     {
         SceneAsset start = null;

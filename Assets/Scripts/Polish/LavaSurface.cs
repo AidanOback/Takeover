@@ -17,6 +17,7 @@ public sealed class LavaSurface : MonoBehaviour
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStatics() => sharedTexture = null;
 
+    // Gives the lava its moving texture, its glow and its floating sparks.
     private void Start()
     {
         var rend = GetComponent<Renderer>();
@@ -38,6 +39,7 @@ public sealed class LavaSurface : MonoBehaviour
         }
     }
 
+    // Every frame: slide the texture so the lava looks like it flows, and pulse the glow.
     private void Update()
     {
         if (material == null) return;
@@ -55,12 +57,14 @@ public sealed class LavaSurface : MonoBehaviour
         }
     }
 
+    // The camera that is drawing the game right now.
     private static Camera FindActiveCamera()
     {
         foreach (var cam in Camera.allCameras) if (cam.isActiveAndEnabled) return cam;
         return null;
     }
 
+    // Adds the small sparks that drift up from the lava.
     private void CreateEmbers(Bounds bounds)
     {
         var go = new GameObject("Lava embers");
@@ -92,6 +96,7 @@ public sealed class LavaSurface : MonoBehaviour
         ps.Play();
     }
 
+    // Paints the lava texture in code (made once, then shared).
     public static Texture2D LavaTexture()
     {
         if (sharedTexture != null) return sharedTexture;
@@ -117,7 +122,7 @@ public sealed class LavaSurface : MonoBehaviour
         return sharedTexture;
     }
 
-    // Perlin noise that wraps seamlessly at the texture edges.
+    // Smooth random blotches that line up at the texture's borders, so no seam shows when it repeats.
     private static float Tileable(float u, float v, float scale)
     {
         float a = Mathf.PerlinNoise(u * scale, v * scale);

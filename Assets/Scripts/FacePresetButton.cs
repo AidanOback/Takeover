@@ -1,6 +1,7 @@
 using UnityEngine;
 using UnityEngine.UI;
 
+// One face button in the editor: either a ready-made face or one of your save slots. Shows a small preview.
 public class FacePresetButton : MonoBehaviour
 {
     [Header("UI")]
@@ -17,6 +18,7 @@ public class FacePresetButton : MonoBehaviour
 
     private Texture2D ownedPreviewTexture;
 
+    // Hooks up the click.
     private void Awake()
     {
         button = GetComponent<Button>();
@@ -29,6 +31,7 @@ public class FacePresetButton : MonoBehaviour
         }
     }
 
+    // Frees the preview picture when the button is destroyed.
     private void OnDestroy()
     {
         if (ownedPreviewTexture != null)
@@ -39,6 +42,7 @@ public class FacePresetButton : MonoBehaviour
         }
     }
 
+    // Makes this a button for a ready-made face.
     public void SetupBuiltIn(
         FaceEditor editor,
         PixelFace pixelFace,
@@ -61,6 +65,7 @@ public class FacePresetButton : MonoBehaviour
         }
     }
 
+    // Makes this a button for one of your save slots. Empty slots show no picture.
     public void SetupCustom(
         FaceEditor editor,
         PixelFace pixelFace,
@@ -100,6 +105,7 @@ public class FacePresetButton : MonoBehaviour
         );
     }
 
+    // Tells the editor which face was clicked.
     private void HandleClick()
     {
         if (faceEditor == null)
@@ -119,6 +125,7 @@ public class FacePresetButton : MonoBehaviour
         }
     }
 
+    // Shows a new preview picture and throws away the old one.
     private void SetPreview(
         Texture2D newTexture
     )
@@ -138,6 +145,7 @@ public class FacePresetButton : MonoBehaviour
         }
     }
 
+    // Removes the preview picture.
     private void ClearPreview()
     {
         if (ownedPreviewTexture != null)

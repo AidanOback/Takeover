@@ -9,6 +9,7 @@ using UnityEngine.SceneManagement;
 // Re-runnable setup; preserves existing assets and scene content.
 public static class TakeoverFeatureSetup
 {
+    // Menu item: creates the item prefabs and adds the hotbar and voice scripts where they belong.
     [MenuItem("Takeover/Set up hotbar and voice")]
     public static void Install()
     {
@@ -77,6 +78,7 @@ public static class TakeoverFeatureSetup
         }
         SceneManager.SetActiveScene(active); AssetDatabase.SaveAssets();
     }
+    // Creates a folder if it is not there yet.
     private static void EnsureFolder(string path)
     {
         if (AssetDatabase.IsValidFolder(path)) return;

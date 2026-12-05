@@ -16,6 +16,7 @@ public sealed class CubeSocket : MonoBehaviour
     private bool shownFilled;
     private bool started;
 
+    // Colours the socket to match the item it wants and shows it empty or filled.
     private void Start()
     {
         if (indicator != null) indicator.sharedMaterial = RuntimeArt.Glow(HotbarItems.Color(requiredItem), 2.2f);
@@ -23,6 +24,7 @@ public sealed class CubeSocket : MonoBehaviour
         started = true;
     }
 
+    // Shows or hides the item sitting in the socket.
     public void ShowFilled(bool filled, bool force = false)
     {
         if (!force && filled == shownFilled) return;

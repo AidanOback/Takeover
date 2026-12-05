@@ -24,6 +24,16 @@ public abstract class SabotageHook : MonoBehaviour
 {
     public static readonly List<SabotageHook> All = new List<SabotageHook>();
 
+    // Which body is asking. One machine can run several AIs at once (the host runs every bot, and its own
+    // player's body when that is possessed), so each sets these before it looks at any hook: `Asker` is the
+    // body's Team id, `AskerGameplay` is how a hook sends that body's actions to the server.
+    public static ulong Asker = ulong.MaxValue;
+    public static PlayerGameplay AskerGameplay;
+
+    // Forgets who is asking when the game restarts in the editor.
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetAsker() { Asker = ulong.MaxValue; AskerGameplay = null; }
+
     protected virtual void OnEnable() => All.Add(this);
     protected virtual void OnDisable() => All.Remove(this);
 

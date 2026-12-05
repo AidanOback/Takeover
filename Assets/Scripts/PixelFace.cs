@@ -1,6 +1,7 @@
 using UnityEngine;
 using Unity.Netcode;
 
+// The face on a player's screen-head: a small grid of coloured pixels. Each player paints their own and everyone sees it.
 public class PixelFace : NetworkBehaviour
 {
     [Header("Screen")]
@@ -52,6 +53,7 @@ public class PixelFace : NetworkBehaviour
         new Color32(195, 160, 240, 255)
     };
 
+    // Creates the shared pixel list and the picture the face is drawn on.
     private void Awake()
     {
         networkFaceData =
@@ -60,6 +62,7 @@ public class PixelFace : NetworkBehaviour
         CreateFaceTexture();
     }
 
+    // Runs when the player appears on the network: load your saved face and show everyone's.
     public override void OnNetworkSpawn()
     {
         networkFaceData.OnListChanged +=
@@ -81,14 +84,82 @@ public class PixelFace : NetworkBehaviour
             CopyNetworkDataToLocal();
             RefreshTexture();
         }
+
+        LoadSavedFace();
     }
 
+    // The face you last drew is kept on this computer and comes with you to every game.
+    private const string SavedFaceKey = "Takeover.Face";
+
+    // A face with no player behind it: the title screen draws on one before you are in a game. It starts as the
+    // face saved on this computer and is only ever saved back there.
+    public bool Offline { get; private set; }
+    // Your own player's face, or the title screen's.
+    public bool CanEdit => Offline || Team.IsMine(this);
+
+    // Makes a face that is not on any player, so you can edit your face from the title screen.
+    public static PixelFace CreateOffline()
+    {
+        var face = new GameObject("Saved face (not in a game)").AddComponent<PixelFace>();
+        face.Offline = true;
+        face.faceData = face.DefaultFace();
+        byte[] saved = face.SavedFace();
+        if (saved != null) face.ApplyCustomFace(saved);
+        face.RefreshTexture();
+        return face;
+    }
+
+    // The face you saved last time, or nothing.
+    private byte[] SavedFace()
+    {
+        string saved = PlayerPrefs.GetString(SavedFaceKey, "");
+        if (string.IsNullOrEmpty(saved)) return null;
+        try
+        {
+            byte[] data = System.Convert.FromBase64String(saved);
+            return data.Length == width * height ? data : null;
+        }
+        catch (System.FormatException) { return null; }
+    }
+
+    // Puts your saved face on when you join.
+    private void LoadSavedFace()
+    {
+        if (!Team.IsMine(this) || Application.isBatchMode) return;
+        byte[] data = SavedFace();
+        if (data == null) return;
+        ApplyCustomFace(data);
+        SubmitFaceServerRpc(faceData);
+    }
+
+    // Host: give a bot one of the built-in faces. (It has no player to draw one.)
+    public void ServerSetBotFace(int preset)
+    {
+        if (!IsServer || !IsSpawned) return;
+        if (faceData == null || faceData.Length != width * height) faceData = new byte[width * height];
+        BuildPreset(faceData, Mathf.Abs(preset) % BuiltInPresets);
+        RefreshTexture();
+        networkFaceData.Clear();
+        for (int i = 0; i < faceData.Length; i++) networkFaceData.Add(faceData[i] < palette.Length ? faceData[i] : (byte)1);
+    }
+    private const int BuiltInPresets = 5;
+
+    // Saves your face on this computer.
+    private void SaveFace()
+    {
+        if (!CanEdit || Application.isBatchMode || faceData == null) return;
+        PlayerPrefs.SetString(SavedFaceKey, System.Convert.ToBase64String(faceData));
+        PlayerPrefs.Save();
+    }
+
+    // Stops listening for face changes when the player leaves the network.
     public override void OnNetworkDespawn()
     {
         networkFaceData.OnListChanged -=
             OnNetworkFaceChanged;
     }
 
+    // Creates the blank picture the pixels are drawn on.
     private void CreateFaceTexture()
     {
         faceTexture =
@@ -105,6 +176,20 @@ public class PixelFace : NetworkBehaviour
         faceTexture.wrapMode =
             TextureWrapMode.Clamp;
 
+        // (A face with no body, on the title screen, has no screen to show on.)
+        if (screenRenderer != null) ShowOnScreen();
+
+        faceData =
+            new byte[width * height];
+
+        FillArray(faceData, 1);
+
+        RefreshTexture();
+    }
+
+    // Puts the picture on the player's screen-head.
+    private void ShowOnScreen()
+    {
         screenMaterial =
             screenRenderer.material;
 
@@ -134,16 +219,18 @@ public class PixelFace : NetworkBehaviour
                 faceTexture
             );
         }
-
-        faceData =
-            new byte[width * height];
-
-        FillArray(faceData, 1);
-
-        RefreshTexture();
     }
 
+    // Host: gives a new player the default face.
     private void CreateDefaultNetworkFace()
+    {
+        PushArrayToNetwork(
+            DefaultFace()
+        );
+    }
+
+    // Two eyes and a mouth: what you look like before you have drawn anything.
+    private byte[] DefaultFace()
     {
         byte[] defaultFace =
             new byte[width * height];
@@ -171,16 +258,15 @@ public class PixelFace : NetworkBehaviour
             0
         );
 
-        PushArrayToNetwork(
-            defaultFace
-        );
+        return defaultFace;
     }
 
+    // Puts a ready-made face on.
     public void ApplyPreset(
         int presetIndex
     )
     {
-        if (!IsOwner)
+        if (!CanEdit)
             return;
 
         BuildPreset(
@@ -191,6 +277,7 @@ public class PixelFace : NetworkBehaviour
         RefreshTexture();
     }
 
+    // Draws one of the ready-made faces into a pixel array.
     private void BuildPreset(
         byte[] targetData,
         int presetIndex
@@ -451,6 +538,7 @@ public class PixelFace : NetworkBehaviour
         }
     }
 
+    // A copy of the face's pixels (used to save it).
     public byte[] GetFaceDataCopy()
     {
         if (faceData == null)
@@ -468,11 +556,12 @@ public class PixelFace : NetworkBehaviour
         return copy;
     }
 
+    // Puts a saved face on.
     public void ApplyCustomFace(
         byte[] data
     )
     {
-        if (!IsOwner)
+        if (!CanEdit)
             return;
 
         if (data == null)
@@ -514,6 +603,7 @@ public class PixelFace : NetworkBehaviour
         RefreshTexture();
     }
 
+    // A small picture of a ready-made face, for its button.
     public Texture2D CreatePresetPreview(
         int presetIndex
     )
@@ -531,6 +621,7 @@ public class PixelFace : NetworkBehaviour
         );
     }
 
+    // A small picture of any face data, for a save slot's button.
     public Texture2D CreatePreviewFromData(
         byte[] data
     )
@@ -600,13 +691,14 @@ public class PixelFace : NetworkBehaviour
         return preview;
     }
 
+    // Paints one pixel.
     public void SetPixel(
         int x,
         int y,
         byte paletteIndex
     )
     {
-        if (!IsOwner)
+        if (!CanEdit)
             return;
 
         if (
@@ -641,30 +733,10 @@ public class PixelFace : NetworkBehaviour
         faceTexture.Apply();
     }
 
-    public byte GetPixelIndex(
-        int x,
-        int y
-    )
-    {
-        if (
-            !IsValidCoordinate(
-                x,
-                y
-            )
-        )
-            return 1;
-
-        return faceData[
-            GetArrayIndex(
-                x,
-                y
-            )
-        ];
-    }
-
+    // Wipes the face to the background colour.
     public void ClearFace()
     {
-        if (!IsOwner)
+        if (!CanEdit)
             return;
 
         FillArray(
@@ -675,16 +747,23 @@ public class PixelFace : NetworkBehaviour
         RefreshTexture();
     }
 
+    // Called when the editor closes: everyone in the game sees the new face, and it is saved on this computer.
     public void SubmitFaceToNetwork()
     {
-        if (!IsOwner)
+        if (!CanEdit)
             return;
 
-        SubmitFaceServerRpc(
-            faceData
-        );
+        if (!Offline)
+        {
+            SubmitFaceServerRpc(
+                faceData
+            );
+        }
+
+        SaveFace();
     }
 
+    // Sends your finished face to the host, which checks it and passes it on to everyone.
     [ServerRpc]
     private void SubmitFaceServerRpc(
         byte[] newFaceData,
@@ -732,6 +811,7 @@ public class PixelFace : NetworkBehaviour
         }
     }
 
+    // The shared face changed: redraw it.
     private void OnNetworkFaceChanged(
         NetworkListEvent<byte> changeEvent
     )
@@ -746,6 +826,7 @@ public class PixelFace : NetworkBehaviour
         RefreshTexture();
     }
 
+    // Copies the shared pixels into this machine's copy.
     private void CopyNetworkDataToLocal()
     {
         if (
@@ -771,6 +852,7 @@ public class PixelFace : NetworkBehaviour
         }
     }
 
+    // Host: writes a whole face into the shared list.
     private void PushArrayToNetwork(
         byte[] data
     )
@@ -789,6 +871,7 @@ public class PixelFace : NetworkBehaviour
         }
     }
 
+    // Redraws the picture from the pixels.
     private void RefreshTexture()
     {
         if (
@@ -837,6 +920,7 @@ public class PixelFace : NetworkBehaviour
         faceTexture.Apply();
     }
 
+    // Draws an X shape (used by some ready-made faces).
     private void DrawX(
         byte[] data,
         int startX,
@@ -867,6 +951,7 @@ public class PixelFace : NetworkBehaviour
         }
     }
 
+    // Sets one pixel in an array, ignoring anything outside the grid.
     private void SetArrayPixel(
         byte[] data,
         int x,
@@ -890,6 +975,7 @@ public class PixelFace : NetworkBehaviour
         ] = paletteIndex;
     }
 
+    // Fills a whole array with one colour.
     private void FillArray(
         byte[] data,
         byte paletteIndex
@@ -906,6 +992,7 @@ public class PixelFace : NetworkBehaviour
         }
     }
 
+    // Fills a rectangle in an array with one colour.
     private void FillRectangleInArray(
         byte[] data,
         int startX,
@@ -939,6 +1026,7 @@ public class PixelFace : NetworkBehaviour
         }
     }
 
+    // The colour for a palette number.
     public Color GetPaletteColor(
         int index
     )
@@ -952,11 +1040,13 @@ public class PixelFace : NetworkBehaviour
         return palette[index];
     }
 
+    // How many colours the palette has.
     public int GetPaletteSize()
     {
         return palette.Length;
     }
 
+    // Where pixel (x, y) sits in the flat pixel array.
     private int GetArrayIndex(
         int x,
         int y
@@ -965,6 +1055,7 @@ public class PixelFace : NetworkBehaviour
         return y * width + x;
     }
 
+    // Is (x, y) inside the grid?
     private bool IsValidCoordinate(
         int x,
         int y
@@ -977,6 +1068,7 @@ public class PixelFace : NetworkBehaviour
             y < height;
     }
 
+    // The picture the face is drawn on.
     public Texture2D GetTexture()
     {
         return faceTexture;
