@@ -10,8 +10,8 @@ using UnityEngine.InputSystem.Controls;
 public static class GameKeys
 {
     // Everything a key can be set for.
-    public enum Action { Forward, Back, Left, Right, Jump, Sprint, FlyDown, Use, Shove, UseItem, Drop, Inventory, Command }
-    public const int Count = 13;
+    public enum Action { Forward, Back, Left, Right, Jump, Sprint, FlyDown, Use, Shove, UseItem, Drop, Inventory, Command, Accuse }
+    public const int Count = 14;
 
     private const string Prefix = "Takeover.Settings.Key.";
     // A binding is one number: a keyboard Key, or MouseBase + a mouse button (0 left, 1 right, 2 middle, 3 back, 4 forward).
@@ -23,11 +23,12 @@ public static class GameKeys
         "Move forward", "Move back", "Move left", "Move right", "Jump  •  ghost: fly up", "Sprint", "Ghost: fly down",
         "Pick up  •  cranks  •  switches", "Shove", "Use the item you're holding", "Drop the item you're holding", "Inventory",
         "Bots: follow  •  wait  •  send",
+        "Accuse who you look at of being possessed",
     };
     private static readonly int[] Defaults =
     {
         (int)Key.W, (int)Key.S, (int)Key.A, (int)Key.D, (int)Key.Space, (int)Key.LeftShift, (int)Key.LeftCtrl,
-        (int)Key.E, MouseBase, MouseBase + 1, (int)Key.G, (int)Key.Tab, (int)Key.Q,
+        (int)Key.E, MouseBase, MouseBase + 1, (int)Key.G, (int)Key.Tab, (int)Key.Q, (int)Key.V,
     };
     // Keys that already do something that can't be moved: the menu, the hotbar slots, and the host's test keys.
     private static readonly Key[] Kept =

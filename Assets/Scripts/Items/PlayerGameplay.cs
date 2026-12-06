@@ -57,6 +57,8 @@ public sealed class PlayerGameplay : NetworkBehaviour
             if (prompt == "") prompt = itemPrompt;
             string botPrompt = UpdateBotCommand();
             if (prompt == "") prompt = botPrompt;
+            string accusePrompt = UpdateAccuse();
+            if (accusePrompt != "") prompt = prompt == "" ? accusePrompt : prompt + "      " + accusePrompt;
         }
         else if (!Ghost && heldCrank >= 0) ReleaseCrank();
 
@@ -275,6 +277,43 @@ public sealed class PlayerGameplay : NetworkBehaviour
     {
         Sfx.Play(Sfx.Id.Whoosh, position, 1f);
         RuntimeArt.Burst(position + Vector3.down * 0.9f, new Color(0.85f, 0.95f, 1f), 30, 4f, 0.18f, 1f, 0.3f);
+    }
+
+    // ---------------- accusations (see Accusations.cs) ----------------
+    // Look at a teammate and press Accuse to accuse them of being possessed; press it at nobody to take it back.
+    private string UpdateAccuse()
+    {
+        var course = Level1Course.Instance;
+        if (course == null || !course.IsSpawned || course.Finished || !Accusations.Open) return "";
+        var aimed = Accusations.Aimed(view, transform);
+        ulong current = Accusations.TargetOf(course, Me);
+        string key = GameKeys.Name(GameKeys.Action.Accuse);
+        bool pressed = GameKeys.Pressed(GameKeys.Action.Accuse);
+        if (Accusations.Locked(course, out float left))
+        {
+            if (pressed) Sfx.Play2D(Sfx.Id.Error, 0.4f);
+            return aimed != null ? key + "   accusations locked (" + Mathf.CeilToInt(left) + "s)" : "";
+        }
+        if (aimed == null)
+        {
+            if (pressed && current != ulong.MaxValue) { AccuseServerRpc(ulong.MaxValue); Sfx.Play2D(Sfx.Id.UiClick, 0.5f); }
+            return "";
+        }
+        var body = aimed.GetComponent<NetworkObject>();
+        if (body == null) return "";
+        ulong target = Team.IdOf(body);
+        if (pressed)
+        {
+            AccuseServerRpc(target == current ? ulong.MaxValue : target);
+            Sfx.Play2D(Sfx.Id.UiClick, 0.5f);
+        }
+        return key + (target == current ? "   take back accusation" : "   accuse " + Level1Course.NameOf(target));
+    }
+
+    [ServerRpc]
+    private void AccuseServerRpc(ulong target)
+    {
+        if (Level1Course.Instance != null) Accusations.ServerAccuse(Level1Course.Instance, Team.IdOf(this), target);
     }
 
     // ---------------- bots ----------------

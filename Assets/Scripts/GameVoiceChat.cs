@@ -10,8 +10,9 @@ public sealed class GameVoiceChat : MonoBehaviour
 {
     private const string Uplink = "Takeover.Voice.Up.v1", Downlink = "Takeover.Voice.Down.v1";
     public static GameVoiceChat Instance { get; private set; }
+    // Everyone is muted during a possession, except in hard mode, where only the ghost is (GhostSilenced).
     public static bool PossessionMuted => PossessionManager.Instance != null && PossessionManager.Instance.IsSpawned &&
-        PossessionManager.Instance.Phase.Value != PossessionManager.PossessionPhase.None;
+        !PossessionManager.HardModeOn && PossessionManager.Instance.Phase.Value != PossessionManager.PossessionPhase.None;
     private static uint Epoch => PossessionManager.Instance != null && PossessionManager.Instance.IsSpawned ?
         PossessionManager.Instance.VoiceEpoch.Value : 0;
     public bool VoiceEnabled { get; private set; } = true;
@@ -101,7 +102,7 @@ public sealed class GameVoiceChat : MonoBehaviour
         {
             Unregister(); StopCapture(); ClearPlayback(); return;
         }
-        bool muted = PossessionMuted || !VoiceEnabled;
+        bool muted = PossessionMuted || !VoiceEnabled || PossessionManager.GhostSilenced(manager.LocalClientId);
         if (muted != lastMuted || Epoch != lastEpoch)
         {
             lastMuted = muted; lastEpoch = Epoch;
@@ -193,7 +194,7 @@ public sealed class GameVoiceChat : MonoBehaviour
     // Host: a player's voice arrived. Check it looks right and is not too much at once, then pass it on.
     private void OnUplink(ulong sender, FastBufferReader reader)
     {
-        if (!manager.IsServer || PossessionMuted || !manager.ConnectedClients.ContainsKey(sender) ||
+        if (!manager.IsServer || PossessionMuted || PossessionManager.GhostSilenced(sender) || !manager.ConnectedClients.ContainsKey(sender) ||
             reader.Length - reader.Position != VoiceCodec.PacketBytes + 6) return;
         if (!rateStart.TryGetValue(sender, out float start) || Time.unscaledTime - start >= 1)
         { rateStart[sender] = Time.unscaledTime; rateCount[sender] = 0; }
@@ -228,7 +229,7 @@ public sealed class GameVoiceChat : MonoBehaviour
     // Plays a piece of someone's voice from where their body stands.
     private void Play(ulong speaker, ushort number, byte[] bytes)
     {
-        if (!manager.IsClient || speaker == manager.LocalClientId || !VoiceEnabled || PossessionMuted) return;
+        if (!manager.IsClient || speaker == manager.LocalClientId || !VoiceEnabled || PossessionMuted || PossessionManager.GhostSilenced(speaker)) return;
         var samples = VoiceCodec.Decode(bytes);
         if (samples == null) return;
         if (!speakers.TryGetValue(speaker, out var playback))

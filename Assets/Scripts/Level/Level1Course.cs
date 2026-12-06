@@ -70,6 +70,9 @@ public sealed class Level1Course : NetworkBehaviour
     public readonly NetworkVariable<float> FinishSeconds = new NetworkVariable<float>(0);
     public readonly NetworkVariable<GameState> State = new NetworkVariable<GameState>(GameState.Playing);
     public readonly NetworkVariable<byte> PlayerCount = new NetworkVariable<byte>(1);
+    // Accusations (see Accusations.cs): AccuseFrom[i] is accusing AccuseTo[i] (team ids).
+    public NetworkList<ulong> AccuseFrom, AccuseTo;
+    public readonly NetworkVariable<double> AccuseLockedUntil = new NetworkVariable<double>(0);
 
     public bool Finished => IsSpawned && State.Value != GameState.Playing;
     public bool GateOpen => GroupOpen(0);
@@ -122,6 +125,8 @@ public sealed class Level1Course : NetworkBehaviour
     private void Awake()
     {
         Instance = this;
+        AccuseFrom = new NetworkList<ulong>();
+        AccuseTo = new NetworkList<ulong>();
         if (devices == null) devices = new CoopDevice[0];
         if (bridges == null) bridges = new CoopBridge[0];
         if (sockets == null) sockets = new CubeSocket[0];
@@ -253,7 +258,8 @@ public sealed class Level1Course : NetworkBehaviour
                 vaultDoor.gameObject.SetActive(true);
             }
         }
-        if (IsServer) ServerUpdate();
+        if (IsServer) { ServerUpdate(); Accusations.ServerTick(this); }
+        GameHud.Status(Accusations.StatusLine(this));
     }
 
     // ---------------- server: rules ----------------
@@ -552,6 +558,27 @@ public sealed class Level1Course : NetworkBehaviour
         bool me = NetworkManager.LocalClientId == clientId;
         GameHud.Flash(new Color(1f, 0.25f, 0.05f, me ? 0.75f : 0.4f));
         GameHud.Toast(me ? "You fell" : NameOf(clientId) + " fell", 1);
+    }
+
+    // Everyone: the team agreed on an accusation. `caught`: the accused really was possessed.
+    [Rpc(SendTo.ClientsAndHost)]
+    public void AccusationVerdictRpc(bool caught, ulong accused)
+    {
+        string name = NameOf(accused);
+        if (caught)
+        {
+            GameHud.Big("CAUGHT!", UiKit.Accent, 2.5f);
+            GameHud.Announce(name + " was possessed. The AI has been cast out.", 4f, 0);
+            GameHud.Flash(new Color(0.4f, 1f, 0.7f, 0.35f));
+            Sfx.Play2D(Sfx.Id.Fanfare, 0.6f);
+        }
+        else
+        {
+            GameHud.Big("WRONG", UiKit.Danger, 2.5f);
+            GameHud.Announce(name + " was innocent. Accusations are locked for " + Mathf.RoundToInt(Accusations.LockSeconds) + " seconds.", 4f, 2);
+            GameHud.Flash(new Color(1f, 0.2f, 0.15f, 0.35f));
+            Sfx.Play2D(Sfx.Id.Error, 0.8f);
+        }
     }
 
     // Everyone: shows a short message on screen.

@@ -48,7 +48,7 @@ public class PossessionFaceEffect : NetworkBehaviour
         if (manager == null)
             return;
 
-        lastPhase = manager.Phase.Value;
+        lastPhase = PossessionManager.HardModeOn ? PossessionManager.PossessionPhase.None : manager.Phase.Value;
 
         ApplyPhase(lastPhase);
     }
@@ -62,9 +62,11 @@ public class PossessionFaceEffect : NetworkBehaviour
         if (manager == null || !manager.IsSpawned)
             return;
 
-        if (manager.Phase.Value != lastPhase)
+        // Hard mode: faces never change, so nobody can tell a possession has started.
+        var phase = PossessionManager.HardModeOn ? PossessionManager.PossessionPhase.None : manager.Phase.Value;
+        if (phase != lastPhase)
         {
-            lastPhase = manager.Phase.Value;
+            lastPhase = phase;
             ApplyPhase(lastPhase);
         }
     }

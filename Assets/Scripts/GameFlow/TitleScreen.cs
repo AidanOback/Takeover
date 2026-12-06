@@ -185,7 +185,9 @@ public sealed class TitleScreen : MonoBehaviour
             "<b>IF YOU'RE POSSESSED</b>\n" +
             "You become a ghost. Finish the ghost task to take your body back.\n\n" +
             "<b>IF YOU SPOT IT</b>\n" +
-            "Shove the possessed body off the edge and its player is free again, back on solid ground. Shove the wrong person and the whole team starts over.\n\n" +
+            "Shove the possessed body off the edge and its player is free again, back on solid ground. Shove the wrong person and the whole team starts over. " +
+            "Or <b>accuse</b> them while someone is possessed: look at them and press the Accuse key. If everyone agrees and you're right, the AI is cast out. If you're wrong, accusations lock for a while. " +
+            "In <b>hard mode</b> nobody is told when a possession starts, and you can accuse at any time.\n\n" +
             "<b>WORKING TOGETHER</b>\n" +
             "Plates, cranks and bridges need several of you at once. A <b>weight stone</b> can hold a plate down for you. " +
             "If anyone falls, the level starts again for everybody.";
@@ -203,7 +205,8 @@ public sealed class TitleScreen : MonoBehaviour
         return "<b>CONTROLS</b>\n\n" +
             GameKeys.MoveName + "  move\nMouse  look\n" + Key(GameKeys.Action.Jump) + "  jump\n" + Key(GameKeys.Action.Sprint) + "  sprint\n" +
             Key(GameKeys.Action.Shove) + "  shove\n" + Key(GameKeys.Action.Use) + "  pick up / hold a crank\n" + Key(GameKeys.Action.Drop) + "  drop item\n" +
-            Key(GameKeys.Action.UseItem) + "  use item\n1–5, wheel  hotbar\n" + Key(GameKeys.Action.Inventory) + "  inventory\nEsc  menu\n\n" +
+            Key(GameKeys.Action.UseItem) + "  use item\n1–5, wheel  hotbar\n" + Key(GameKeys.Action.Inventory) + "  inventory\n" +
+            Key(GameKeys.Action.Accuse) + "  accuse who you look at\nEsc  menu\n\n" +
             "<b>AS A GHOST</b>\n" + GameKeys.MoveName + "  fly\n" + Key(GameKeys.Action.Jump) + " / " + Key(GameKeys.Action.FlyDown) + "  up / down\n" +
             Key(GameKeys.Action.Use) + "  press a switch";
     }

@@ -30,7 +30,7 @@ public sealed class SettingsPanel : MonoBehaviour
     private string[] microphones = new string[0];
 
     // Keys: one button per action. Clicking one makes it wait for the next key or mouse button.
-    private const int KeyRowsLeft = 7;
+    private const int KeyRowsLeft = 8;   // 8 left, 6 right plus the two keys that can't be changed
     private readonly Text[] keyNames = new Text[GameKeys.Count];
     private Text keyNote;
     private Button keyReset;

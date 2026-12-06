@@ -128,7 +128,7 @@ public sealed class PlayerNameplate : NetworkBehaviour
     private void UpdateUsernameEffect()
     {
         var possession = PossessionManager.Instance;
-        bool glitching = possession != null && possession.IsSpawned &&
+        bool glitching = possession != null && possession.IsSpawned && !PossessionManager.HardModeOn &&
             possession.Phase.Value != PossessionManager.PossessionPhase.None;
         if (!glitching)
         {

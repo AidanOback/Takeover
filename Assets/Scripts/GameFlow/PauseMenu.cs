@@ -14,7 +14,7 @@ public sealed class PauseMenu : MonoBehaviour
     private GameObject canvasObject, mainPage, levelsPage;
     private SettingsPanel settingsPage;
     private Text subtitle, levelsNote, playLabel;
-    private Toggle botsSwitch;
+    private Toggle botsSwitch, hardSwitch;
     private Button levelsButton, lobbyButton, playButton;
     private Image[] rows;
     private int picked;
@@ -96,6 +96,10 @@ public sealed class PauseMenu : MonoBehaviour
         // The host's choice: bots take the places of the players a level is short of.
         botsSwitch = UiKit.Switch("Bots", levelsPage.transform, new Vector2(-361, bottom + 138), BotCrew.Fill, value => BotCrew.Fill = value);
         UiKit.Label("Bots label", levelsPage.transform, "Fill empty places with bots", new Vector2(-170, bottom + 138), new Vector2(300, 30), 16, TextAnchor.MiddleLeft);
+        // Hard mode: possessions aren't announced, and anyone can be accused at any time.
+        hardSwitch = UiKit.Switch("Hard mode", levelsPage.transform, new Vector2(40, bottom + 138), PossessionManager.HardModeSetting,
+            value => { if (PossessionManager.Instance != null) PossessionManager.Instance.ServerSetHardMode(value); });
+        UiKit.Label("Hard mode label", levelsPage.transform, "Hard mode: possessions are secret", new Vector2(240, bottom + 138), new Vector2(320, 30), 16, TextAnchor.MiddleLeft);
         levelsNote = UiKit.Label("Note", levelsPage.transform, "", new Vector2(0, bottom + 98), new Vector2(780, 26), 14);
         levelsNote.color = UiKit.Warn;
         playButton = UiKit.Primary("Play", levelsPage.transform, "PLAY", new Vector2(120, bottom + 46), new Vector2(300, 50), Play, 20);
@@ -209,6 +213,7 @@ public sealed class PauseMenu : MonoBehaviour
         var level = LevelCatalog.Levels[Mathf.Clamp(picked, 0, LevelCatalog.Levels.Length - 1)];
         int players = NetworkManager.Singleton.ConnectedClientsIds.Count;
         if (botsSwitch.isOn != BotCrew.Fill) botsSwitch.SetIsOnWithoutNotify(BotCrew.Fill);
+        if (hardSwitch.isOn != PossessionManager.HardModeSetting) hardSwitch.SetIsOnWithoutNotify(PossessionManager.HardModeSetting);
         int bots = BotCrew.WantedFor(level.players, players);
         levelsNote.text = bots > 0 ? (bots == 1 ? "1 bot" : bots + " bots") + " will follow you and only do what you tell them. " +
                 GameKeys.Name(GameKeys.Action.Command) + " on one: wait, or follow."

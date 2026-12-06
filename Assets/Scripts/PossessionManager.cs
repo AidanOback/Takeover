@@ -37,6 +37,27 @@ public class PossessionManager : NetworkBehaviour
     // Dynamic difficulty, 0..1. Rises when the team survives a possession, falls when the AI gets a kill.
     public NetworkVariable<float> AIAggression = new NetworkVariable<float>(0.5f);
 
+    // Hard mode (the host's choice, Esc > Levels): nobody is told when someone is taken over. No countdown,
+    // no messages, no face or name effects, and only the ghost is silenced (everyone else keeps talking).
+    // Accusations can be made at any time instead of only during a possession.
+    public NetworkVariable<bool> HardMode = new NetworkVariable<bool>(false);
+    private const string HardModeKey = "Takeover.HardMode";
+    // (Never in the tutorial or lobby: the tutorial teaches possession with its countdown.)
+    // The switch itself (what the menu shows), whatever level we're in.
+    public static bool HardModeSetting => Instance != null && Instance.IsSpawned && Instance.HardMode.Value;
+    public static bool HardModeOn => Instance != null && Instance.IsSpawned && Instance.HardMode.Value && !InTutorial && !InLobby;
+    // Host: turn hard mode on or off (remembered on this computer).
+    public void ServerSetHardMode(bool on)
+    {
+        if (!IsServer) return;
+        HardMode.Value = on;
+        PlayerPrefs.SetInt(HardModeKey, on ? 1 : 0);
+        PlayerPrefs.Save();
+    }
+    // Hard mode: is this body the silenced ghost's? (Their voice is dropped; nobody else's is.)
+    public static bool GhostSilenced(ulong id) =>
+        HardModeOn && Instance.Phase.Value == PossessionPhase.Active && Instance.PossessedClientId.Value == id;
+
     [Header("Countdown")]
     [SerializeField] private float countdownLength = 3f;
 
@@ -87,6 +108,7 @@ public class PossessionManager : NetworkBehaviour
         Phase.OnValueChanged += AnnouncePhase;
         if (IsServer)
         {
+            HardMode.Value = PlayerPrefs.GetInt(HardModeKey, 0) == 1;
             NetworkManager.OnClientDisconnectCallback += OnClientLeft;
             NetworkManager.SceneManager.OnLoadEventCompleted += OnLevelLoaded;
             ScheduleNext(FirstDelay());
@@ -152,9 +174,26 @@ public class PossessionManager : NetworkBehaviour
     {
         if (!IsServer || Phase.Value != PossessionPhase.Active) return;
         if (handBackAt > 0f) return;
-        AnnounceRpc("They broke free", 3f, 0);
+        if (!HardMode.Value) AnnounceRpc("They broke free", 3f, 0);
         ChangeAggression(aggressionAfterSurvival);
         handBackAt = Time.time;
+    }
+
+    // Server: the team accused this body and they were right. It is handed back like a solved puzzle,
+    // and the AI gets more careful. Returns false if that body isn't the possessed one (a wrong accusation).
+    public bool CaughtByAccusation(ulong client)
+    {
+        if (!IsServer || Phase.Value != PossessionPhase.Active || PossessedClientId.Value != client || handBackAt > 0f) return false;
+        ChangeAggression(aggressionAfterKill);
+        handBackAt = Time.time;
+        return true;
+    }
+
+    // Server: the team accused an innocent body (or nobody was possessed). The AI gets bolder.
+    public void FalseAccusation()
+    {
+        if (!IsServer) return;
+        ChangeAggression(aggressionAfterSurvival);
     }
 
     // Server: the team shoved the possessed body off the level. It is put back on the last safe floor it stood on
@@ -215,7 +254,7 @@ public class PossessionManager : NetworkBehaviour
             if (Phase.Value == PossessionPhase.Active && handBackAt < 0f &&
                 Time.time - activeSince > (Team.IsBot(PossessedClientId.Value) ? maxBotPossessionSeconds : maxPossessionSeconds))
             {
-                AnnounceRpc("The possession wore off", 3f, 0);
+                if (!HardMode.Value) AnnounceRpc("The possession wore off", 3f, 0);
                 ChangeAggression(aggressionAfterSurvival);
                 handBackAt = Time.time;
             }
@@ -272,16 +311,20 @@ public class PossessionManager : NetworkBehaviour
     private IEnumerator StartPossessionRoutine(ulong preferredClient)
     {
         possessionRunning = true;
-        VoiceEpoch.Value++;
+        bool hard = HardModeOn;
+        // (Hard mode: no voice boundary, so nobody hears the chat cut out.)
+        if (!hard) VoiceEpoch.Value++;
 
         // Nobody knows who is possessed yet.
         PossessedClientId.Value = ulong.MaxValue;
 
-        // Begin the face-spazz countdown.
-        CountdownEndsAt.Value = NetworkManager.ServerTime.Time + countdownLength;
-        Phase.Value = PossessionPhase.Countdown;
-
-        yield return new WaitForSeconds(countdownLength);
+        // Begin the face-spazz countdown. Hard mode skips it: the body is just taken, with no warning.
+        if (!hard)
+        {
+            CountdownEndsAt.Value = NetworkManager.ServerTime.Time + countdownLength;
+            Phase.Value = PossessionPhase.Countdown;
+            yield return new WaitForSeconds(countdownLength);
+        }
         countdown = null;
 
         // Pick someone on the team (the one that was asked for, if they are still here).
@@ -312,7 +355,7 @@ public class PossessionManager : NetworkBehaviour
         handBackAt = -1f;
         if (countdown != null) StopCoroutine(countdown);
         countdown = null;
-        if (wasRunning) VoiceEpoch.Value++;
+        if (wasRunning && !HardMode.Value) VoiceEpoch.Value++;
 
         Phase.Value = PossessionPhase.None;
         PossessedClientId.Value = ulong.MaxValue;
@@ -361,7 +404,7 @@ public class PossessionManager : NetworkBehaviour
     // Shows everyone a message when a possession starts or ends.
     private void AnnouncePhase(PossessionPhase previous, PossessionPhase current)
     {
-        if (InTutorial || NetworkManager == null) return;
+        if (InTutorial || NetworkManager == null || HardMode.Value) return;
         if (current == PossessionPhase.Countdown)
             GameMessageHUD.Show("Someone is being possessed...", countdownLength, 1);
         else if (current == PossessionPhase.Active)
