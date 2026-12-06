@@ -4801,7 +4801,7 @@ MonoBehaviour:
   glow: {fileID: 801403597}
   idleColor: {r: 0.2, g: 0.75, b: 1, a: 1}
   activeColor: {r: 1, g: 0.85, b: 0.25, a: 1}
-  requiredBodies: 2
+  requiredBodies: 1
   idleText: STAND HERE
 --- !u!1 &276137052
 GameObject:
