@@ -40,6 +40,8 @@ public sealed class Level1Course : NetworkBehaviour
     // Off: bots only follow their player and do what they're told (wait at a plate or crank, or follow).
     // On: BotPlanner also sends idle bots to the plates and cranks the team needs, which makes puzzles too easy.
     public bool botsWorkOnTheirOwn = false;
+    [Tooltip("Bots start working on their own once every socket in this group has been filled (-1: never). The Foundry uses 0: after the three cubes are in, the last part can't be done alone with bots that only follow.")]
+    public int botsWorkOnTheirOwnAfterGroup = -1;
     public float lavaSurfaceY = -3f;
     public float voidY = -40f;
     public string levelName = "LEVEL 1  •  THE CALDERA";
@@ -115,6 +117,7 @@ public sealed class Level1Course : NetworkBehaviour
     private float nextFragmentCheck, quietFragmentReturnUntil;
     private bool restarting;
     private float graceUntil;
+    private bool botsFreed;   // host: botsWorkOnTheirOwnAfterGroup's sockets have been filled (stays on until a restart)
     // Server: the pickups the level started with, so a reset can put back the ones that were taken.
     private readonly List<CubePickup> startingPickups = new List<CubePickup>();
     // Server: where this run's weight stones began, for the same reason.
@@ -276,7 +279,7 @@ public sealed class Level1Course : NetworkBehaviour
 
         // Fill the empty places with bots, or take bots out again as people join (Esc > Levels switches it off).
         BotCrew.ServerTick(this);
-        if (botsWorkOnTheirOwn) BotPlanner.ServerTick(this);
+        if (botsWorkOnTheirOwn || BotsFreed()) BotPlanner.ServerTick(this);
 
         foreach (var body in bodies)
         {
@@ -480,6 +483,7 @@ public sealed class Level1Course : NetworkBehaviour
         SocketsFilled.Value = 0;
         StonesOnPlates.Value = 0;
         TeamCheckpoint.Value = 0;
+        botsFreed = false;
         ServerEmptyHotbars();
         // Cubes that were dropped go; the ones the level started with come back.
         foreach (var pickup in FindObjectsByType<CubePickup>())
@@ -580,6 +584,20 @@ public sealed class Level1Course : NetworkBehaviour
     }
 
     // Everyone: shows a short message on screen.
+    // Host: whether the bots now work on their own because the group in botsWorkOnTheirOwnAfterGroup is done.
+    // Once the sockets are filled it stays on, even if a cube is pulled out again.
+    private bool BotsFreed()
+    {
+        if (botsFreed) return true;
+        int group = botsWorkOnTheirOwnAfterGroup;
+        // The Foundry scene may have been built before this setting existed.
+        if (group < 0 && gameObject.scene.name == "Foundry") group = 0;
+        if (group < 0 || !GroupOpen(group)) return false;
+        botsFreed = true;
+        if (Team.Bots.Count > 0) ToastRpc("Your bots will now help on their own", 0);
+        return true;
+    }
+
     [Rpc(SendTo.ClientsAndHost)]
     public void ToastRpc(string text, byte style)
     {

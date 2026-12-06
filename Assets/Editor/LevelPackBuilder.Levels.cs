@@ -337,6 +337,7 @@ public static partial class LevelPackBuilder
         course.levelName = "LEVEL 3  •  THE FOUNDRY";
         course.lavaSurfaceY = lavaY; course.voidY = -40f;
         course.designedPlayers = 4;
+        course.botsWorkOnTheirOwnAfterGroup = 0;   // after the three cubes, bots help with the escort on their own
         course.titleColor = new Color(1f, 0.6f, 0.2f);
         Atmosphere(new Color(0.22f, 0.11f, 0.08f), 40, 170, new Color(0.36f, 0.32f, 0.36f), new Color(0.42f, 0.25f, 0.17f), new Color(0.55f, 0.2f, 0.06f));
         Sky(new Color(0.5f, 0.3f, 0.25f), new Color(0.22f, 0.08f, 0.04f), 0.45f);
