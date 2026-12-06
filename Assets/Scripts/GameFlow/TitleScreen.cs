@@ -2,8 +2,8 @@ using System.Collections;
 using UnityEngine;
 using UnityEngine.UI;
 
-// The title screen: your name and face, host, join (a list of the lobbies on your network), settings, how to
-// play, credits and quit. Built from code with UiKit, like every other screen.
+// The title screen: your name and face, host (online with a join code, or on your network), join (a list of the
+// lobbies on your network, a code, or an address), settings, how to play, credits and quit. Built from code with UiKit, like every other screen.
 public sealed class TitleScreen : MonoBehaviour
 {
     private const string AddressKey = "Takeover.JoinAddress", PortKey = "Takeover.Port";
@@ -11,16 +11,17 @@ public sealed class TitleScreen : MonoBehaviour
     public Transform cameraPivot;
     public float cameraOrbitSpeed = 4f;
 
-    private GameObject home, joinPanel, howToPanel, creditsPanel, overlayShade, lobbyList, addressBox;
+    private enum JoinMode { List, Code, Address }
+    private GameObject home, joinPanel, howToPanel, creditsPanel, overlayShade, lobbyList, addressBox, codeBox;
     private SettingsPanel settingsPanel;
-    private InputField nameField, addressField, portField;
-    private Text message, searching, modeLabel, modeButton;
+    private InputField nameField, addressField, portField, codeField;
+    private Text message, searching, modeLabel, codeModeButton, addressModeButton;
     private readonly GameObject[] rows = new GameObject[LobbyRows];
     private readonly Text[] rowTitles = new Text[LobbyRows], rowDetails = new Text[LobbyRows];
     private readonly Button[] rowButtons = new Button[LobbyRows];
     private readonly LanDiscovery.Lobby[] shown = new LanDiscovery.Lobby[LobbyRows];
     private float searchingSince;
-    private bool byAddress;
+    private JoinMode mode;
     private RawImage facePreview;
     private Text controlsText;
     private GameObject returnTo;        // where the face editor was opened from (null = the home screen)
@@ -119,7 +120,9 @@ public sealed class TitleScreen : MonoBehaviour
         }, 12);
         UiKit.Button("Edit face", parent, "EDIT FACE", new Vector2(x + 115, 34), new Vector2(110, 34), EditFace, 12);
 
-        UiKit.Primary("Host", parent, "HOST GAME", new Vector2(x, -28), new Vector2(340, 54), Host, 22);
+        // Online: anyone anywhere joins with a code. On your network: they find it in their list.
+        UiKit.Primary("Host online", parent, "HOST ONLINE", new Vector2(x - 87, -28), new Vector2(166, 54), HostOnline, 18);
+        UiKit.Button("Host", parent, "HOST ON LAN", new Vector2(x + 87, -28), new Vector2(166, 54), Host, 18);
         UiKit.Button("Join", parent, "JOIN GAME", new Vector2(x, -90), new Vector2(340, 54), () => ShowJoin(true), 22);
         UiKit.Button("Settings", parent, "SETTINGS", new Vector2(x, -152), new Vector2(340, 48), () => ShowOverlay(settingsPanel.gameObject), 19);
         UiKit.Button("How to play", parent, "HOW TO PLAY", new Vector2(x, -208), new Vector2(340, 48), () => ShowOverlay(howToPanel), 19);
@@ -166,8 +169,26 @@ public sealed class TitleScreen : MonoBehaviour
             new Vector2(0, 0), new Vector2(520, 50), 14).color = UiKit.Dim;
         UiKit.Primary("Connect", addressBox.transform, "CONNECT", new Vector2(0, -66), new Vector2(240, 50), JoinAddress, 20);
 
-        UiKit.Button("Back", panel, "BACK", new Vector2(-190, -196), new Vector2(160, 46), () => ShowJoin(false), 17);
-        modeButton = UiKit.LabelOf(UiKit.Button("Mode", panel, "", new Vector2(95, -196), new Vector2(350, 46), () => SetByAddress(!byAddress), 15));
+        // An online game: the code its host got from HOST ONLINE.
+        codeBox = UiKit.Group("Code", panel, new Vector2(0, -8), new Vector2(560, 310)).gameObject;
+        UiKit.Label("Code label", codeBox.transform, "JOIN CODE", new Vector2(0, 96), new Vector2(300, 20), 12, TextAnchor.MiddleLeft).color = UiKit.Accent;
+        codeField = UiKit.Input("Code", codeBox.transform, "", "e.g. K7F2QX", new Vector2(0, 62), new Vector2(300, 46));
+        codeField.characterLimit = 12;
+        codeField.onValueChanged.AddListener(value =>
+        {
+            string upper = value.ToUpperInvariant();
+            if (upper != value) codeField.SetTextWithoutNotify(upper);
+        });
+        UiKit.Label("Help", codeBox.transform,
+            "The host presses HOST ONLINE and reads you the code in the top corner of their screen. Works from any network.",
+            new Vector2(0, 0), new Vector2(520, 50), 14).color = UiKit.Dim;
+        UiKit.Primary("Connect", codeBox.transform, "CONNECT", new Vector2(0, -66), new Vector2(240, 50), JoinCode, 20);
+
+        UiKit.Button("Back", panel, "BACK", new Vector2(-205, -196), new Vector2(150, 46), () => ShowJoin(false), 17);
+        codeModeButton = UiKit.LabelOf(UiKit.Button("Code mode", panel, "", new Vector2(-25, -196), new Vector2(190, 46),
+            () => SetMode(mode == JoinMode.Code ? JoinMode.List : JoinMode.Code), 15));
+        addressModeButton = UiKit.LabelOf(UiKit.Button("Address mode", panel, "", new Vector2(180, -196), new Vector2(190, 46),
+            () => SetMode(mode == JoinMode.Address ? JoinMode.List : JoinMode.Address), 15));
         joinPanel.SetActive(false);
     }
 
@@ -269,20 +290,23 @@ public sealed class TitleScreen : MonoBehaviour
         {
             SaveName();
             searchingSince = Time.unscaledTime;
-            SetByAddress(false);
+            SetMode(JoinMode.List);
             if (discovery != null) discovery.StartSearching();
         }
         else if (discovery != null && !GameSession.Busy) discovery.StopSearching();
     }
 
-    // Switches the join window between the list of games and typing an address.
-    private void SetByAddress(bool value)
+    // Switches the join window between the list of games, typing a join code and typing an address.
+    private void SetMode(JoinMode value)
     {
-        byAddress = value;
-        lobbyList.SetActive(!value);
-        addressBox.SetActive(value);
-        modeLabel.text = value ? "Type the address the host gives you" : "Games on your network show up here by themselves";
-        modeButton.text = value ? "BACK TO THE LIST" : "ENTER AN ADDRESS INSTEAD";
+        mode = value;
+        lobbyList.SetActive(value == JoinMode.List);
+        codeBox.SetActive(value == JoinMode.Code);
+        addressBox.SetActive(value == JoinMode.Address);
+        modeLabel.text = value == JoinMode.Code ? "Type the code the host gives you" :
+            value == JoinMode.Address ? "Type the address the host gives you" : "Games on your network show up here by themselves";
+        codeModeButton.text = value == JoinMode.Code ? "BACK TO THE LIST" : "ENTER A CODE";
+        addressModeButton.text = value == JoinMode.Address ? "BACK TO THE LIST" : "ENTER AN ADDRESS";
     }
 
     // Saves the name typed in the name box.
@@ -300,6 +324,26 @@ public sealed class TitleScreen : MonoBehaviour
         SaveName();
         message.text = "Opening " + PlayerProfile.Name + "'s lobby…";
         GameSession.Host(GameSession.DefaultPort);
+    }
+
+    // Hosts an online game: Unity Relay gives it a join code that works from any network.
+    private void HostOnline()
+    {
+        if (GameSession.Busy) return;
+        SaveName();
+        message.text = "Opening " + PlayerProfile.Name + "'s online lobby…";
+        GameSession.Host(GameSession.DefaultPort, true);
+    }
+
+    // Joins the online game with the typed code.
+    private void JoinCode()
+    {
+        if (GameSession.Busy) return;
+        SaveName();
+        string code = RelayCodes.Clean(codeField.text);
+        if (code.Length < 4) { message.text = "Type the code the host gave you (example: K7F2QX)."; return; }
+        message.text = "Joining game " + code + "…";
+        GameSession.JoinWithCode(code);
     }
 
     // Joins the game in a row of the list.
@@ -355,7 +399,7 @@ public sealed class TitleScreen : MonoBehaviour
             var face = FaceEditing.CurrentFace();
             if (face != null) { facePreview.texture = face.GetTexture(); facePreview.color = Color.white; }
         }
-        if (joinPanel == null || !joinPanel.activeInHierarchy || byAddress) return;
+        if (joinPanel == null || !joinPanel.activeInHierarchy || mode != JoinMode.List) return;
 
         var lobbies = LanDiscovery.Lobbies;
         for (int i = 0; i < LobbyRows; i++)
@@ -379,7 +423,7 @@ public sealed class TitleScreen : MonoBehaviour
             float waited = Time.unscaledTime - searchingSince;
             string dots = new string('.', 1 + Mathf.FloorToInt(waited * 2f) % 3);
             searching.text = waited < 4f ? "Looking for games" + dots :
-                "Looking for games" + dots + "\n\nNothing yet. Whoever is hosting presses HOST GAME, and their lobby appears here.";
+                "Looking for games" + dots + "\n\nNothing yet. Whoever is hosting presses HOST ON LAN, and their lobby appears here. For an online game, use ENTER A CODE.";
         }
     }
 

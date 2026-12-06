@@ -40,11 +40,16 @@ public static class GameSession
     }
     public static bool IsKeptForever(GameObject go) => keptForever.Contains(go);
 
-    // Start a game as the host.
-    public static void Host(ushort port = DefaultPort) { LaunchedFromTitle = true; Runner.StartCoroutine(Runner.HostRoutine(port)); }
+    // Start a game as the host. `online`: through Unity Relay, with a join code anyone can use (RelayCodes);
+    // otherwise only people on this network (or a virtual one) can join, from the list or by address.
+    public static void Host(ushort port = DefaultPort, bool online = false)
+    { LaunchedFromTitle = true; Runner.StartCoroutine(Runner.HostRoutine(port, online)); }
     // `lobbyName`: what to call it while connecting ("Aidan's lobby"); empty shows the address.
     public static void Join(string address, ushort port, string lobbyName = "")
     { LaunchedFromTitle = true; Runner.StartCoroutine(Runner.JoinRoutine(address, port, lobbyName)); }
+    // Join an online game by the code its host was given ("K7F2QX").
+    public static void JoinWithCode(string code)
+    { LaunchedFromTitle = true; Runner.StartCoroutine(Runner.JoinRoutine("", 0, "", code)); }
     // Leave the game and go back to the title screen. The message, if any, is shown there.
     public static void LeaveToTitle(string message = "") { Runner.StartCoroutine(Runner.LeaveRoutine(message)); }
 
