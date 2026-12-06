@@ -41,7 +41,9 @@ public sealed class GhostPuzzleView : MonoBehaviour
         Kind = owner.Kind.Value;
         lastProgress = owner.Progress.Value;
         lastMistakes = owner.Mistakes.Value;
-        foreach (var player in FindObjectsByType<PlayerGameplay>()) if (player.IsOwner) localPlayer = player;
+        // This computer's own player. (Not IsOwner: the host also owns every bot's body, and reporting a ring
+        // from a bot's body gets it rejected, because the bot isn't the ghost.)
+        foreach (var player in FindObjectsByType<PlayerGameplay>()) if (Team.IsMine(player)) localPlayer = player;
 
         switch (Kind)
         {
