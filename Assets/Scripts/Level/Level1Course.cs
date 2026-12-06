@@ -37,6 +37,9 @@ public sealed class Level1Course : NetworkBehaviour
     [Range(0, 1)] public float stoneSpawnChance = 0.6f;
 
     [Header("Rules")]
+    // Off: bots only follow their player and do what they're told (wait at a plate or crank, or follow).
+    // On: BotPlanner also sends idle bots to the plates and cranks the team needs, which makes puzzles too easy.
+    public bool botsWorkOnTheirOwn = false;
     public float lavaSurfaceY = -3f;
     public float voidY = -40f;
     public string levelName = "LEVEL 1  •  THE CALDERA";
@@ -224,7 +227,7 @@ public sealed class Level1Course : NetworkBehaviour
         {
             float before = gateProgress;
             gateProgress = Mathf.MoveTowards(gateProgress, GateOpen ? 1 : 0, Time.deltaTime / 2.2f);
-            if (before == 0 && gateProgress > 0) { Sfx.Play(Sfx.Id.Clunk, gate.position, 1f); Sfx.Play(Sfx.Id.Rumble, gate.position, 0.6f); }
+            if (before == 0 && gateProgress > 0) Sfx.Play(Sfx.Id.Clunk, gate.position, 1f);
             gate.position = gateClosed + gateOpenOffset * Mathf.SmoothStep(0, 1, gateProgress);
             if (gateProgress >= 1 && gate.gameObject.activeSelf) gate.gameObject.SetActive(false);
             // The level was reset: the gate is shut again, at once.
@@ -270,7 +273,7 @@ public sealed class Level1Course : NetworkBehaviour
 
         // Fill the empty places with bots, or take bots out again as people join (Esc > Levels switches it off).
         BotCrew.ServerTick(this);
-        BotPlanner.ServerTick(this);
+        if (botsWorkOnTheirOwn) BotPlanner.ServerTick(this);
 
         foreach (var body in bodies)
         {

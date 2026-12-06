@@ -17,6 +17,10 @@ public sealed class GhostPuzzleView : MonoBehaviour
     private Renderer signalOrb;
     private Light signalLight;
     private int[] sequence;
+    private WorldLabel orbCounter;        // big "3, 2, 1" above the orb before the colours play
+    private float signalStart;            // the orb's playback starts (with a countdown) from here
+    private int signalKey = int.MinValue; // which countdown number / colour is showing (for sounds)
+    private string signalStatus = "";
     private string instruction = "";
     private int lastProgress, lastMistakes;
     private float nextReport;
@@ -105,16 +109,21 @@ public sealed class GhostPuzzleView : MonoBehaviour
             highlights.Add(button.GetComponent<Renderer>());
             elements.Add(root);
         }
-        var orb = RuntimeArt.Visual(PrimitiveType.Sphere, transform, Vector3.zero, Vector3.one * 1.3f, RuntimeArt.Glow(Color.white, 1f));
+        var orb = RuntimeArt.Visual(PrimitiveType.Sphere, transform, Vector3.zero, Vector3.one * 1.7f, RuntimeArt.Lit(OrbOff));
         orb.transform.position = manager.Anchor.Value + Vector3.up * 2.2f;
         orb.AddComponent<Bobber>().spin = 0;
         signalOrb = orb.GetComponent<Renderer>();
         signalLight = orb.AddComponent<Light>();
-        signalLight.range = 12; signalLight.intensity = 2.5f;
+        signalLight.range = 14; signalLight.intensity = 0.5f;
         var label = new GameObject("Orb label").AddComponent<WorldLabel>();
         label.transform.SetParent(transform, false);
-        label.transform.position = orb.transform.position + Vector3.up * 1.4f;
-        label.text = "WATCH THE ORB"; label.size = 0.12f; label.hideBeyond = 60f; label.color = Ghostly;
+        label.transform.position = orb.transform.position + Vector3.up * 2.6f;
+        label.text = "WATCH THE ORB"; label.size = 0.1f; label.hideBeyond = 60f; label.color = Ghostly;
+        orbCounter = new GameObject("Orb counter").AddComponent<WorldLabel>();
+        orbCounter.transform.SetParent(transform, false);
+        orbCounter.transform.position = orb.transform.position + Vector3.up * 1.6f;
+        orbCounter.text = ""; orbCounter.size = 0.22f; orbCounter.hideBeyond = 60f; orbCounter.color = Color.white;
+        signalStart = Time.time;
     }
 
     // Creates the glowing wisps.
@@ -231,6 +240,7 @@ public sealed class GhostPuzzleView : MonoBehaviour
         if (progress != lastProgress || manager.Mistakes.Value != lastMistakes)
         {
             bool mistake = manager.Mistakes.Value != lastMistakes;
+            if (mistake) signalStart = Time.time;   // replay the sequence from its countdown
             if (mistake) { Sfx.Play2D(Sfx.Id.Error, 0.7f); }
             else
             {
@@ -269,7 +279,7 @@ public sealed class GhostPuzzleView : MonoBehaviour
             {
                 bool lit = i == aimed || (i == flashSwitch && Time.time < flashSwitchUntil);
                 highlights[i].transform.localScale = lit ? new Vector3(0.95f, 0.75f, 0.95f) : new Vector3(0.8f, 0.6f, 0.8f);
-                highlights[i].sharedMaterial = RuntimeArt.Glow(GhostPuzzleManager.SwitchColors[i], lit ? 3.5f : 1.2f);
+                highlights[i].sharedMaterial = RuntimeArt.Glow(GhostPuzzleManager.SwitchColors[i], lit ? 2f : 1.1f);
             }
             if (aimed >= 0 && GameKeys.Pressed(GameKeys.Action.Use))
             {
@@ -277,7 +287,7 @@ public sealed class GhostPuzzleView : MonoBehaviour
                 Sfx.Play2D(Sfx.Id.Click, 0.6f);
                 localPlayer.ReportPuzzleSwitch(aimed, eye, ghostCamera.transform.forward);
             }
-            ShowCard();
+            ShowCard(signalStatus);
             if (aimed >= 0) GameHud.Hint(GameKeys.Name(GameKeys.Action.Use) + "   •   " + GhostPuzzleManager.SwitchNames[aimed], 4);
         }
     }
@@ -304,18 +314,60 @@ public sealed class GhostPuzzleView : MonoBehaviour
         return best;
     }
 
-    // The orb plays the sequence on a loop: each colour for 0.6s, short gaps, then a pause.
+    private static readonly Color OrbOff = new Color(0.12f, 0.12f, 0.15f);
+    // The orb plays the sequence on a loop: a 3-2-1 countdown (so the next colour is clearly the first),
+    // then each colour with a short dark gap between them, then a pause before the countdown starts again.
     private void AnimateSignal()
     {
         if (signalOrb == null || sequence == null) return;
-        const float on = 0.6f, gap = 0.25f, pause = 1.4f;
-        float cycle = sequence.Length * (on + gap) + pause;
-        float t = Time.time % cycle;
-        int step = Mathf.FloorToInt(t / (on + gap));
-        Color color = new Color(0.25f, 0.25f, 0.3f);
-        if (step < sequence.Length && t - step * (on + gap) < on) color = GhostPuzzleManager.SwitchColors[sequence[step]];
-        signalOrb.sharedMaterial = RuntimeArt.Glow(color, 3f);
-        signalLight.color = color;
+        const float countdown = 3f, on = 0.9f, gap = 0.35f, rest = 1.5f;
+        float cycle = countdown + sequence.Length * (on + gap) + rest;
+        float t = (Time.time - signalStart) % cycle;
+        Color color = OrbOff;
+        string counter, status;
+        int key;
+        if (t < countdown)
+        {
+            int number = 3 - Mathf.FloorToInt(t);
+            key = -number;
+            counter = number.ToString();
+            status = "   •   colours start in " + number;
+        }
+        else
+        {
+            float s = t - countdown;
+            int step = Mathf.FloorToInt(s / (on + gap));
+            if (step < sequence.Length)
+            {
+                bool lit = s - step * (on + gap) < on;
+                if (lit) color = GhostPuzzleManager.SwitchColors[sequence[step]];
+                key = lit ? step + 1 : 100 + step;
+                counter = "";
+                status = "   •   colour " + (step + 1) + " of " + sequence.Length;
+            }
+            else
+            {
+                key = 1000;
+                counter = "";
+                status = "   •   replaying soon";
+            }
+        }
+
+        if (key != signalKey)
+        {
+            signalKey = key;
+            if (key < 0) Sfx.Play2D(Sfx.Id.Tick, 0.5f);
+            else if (key >= 1 && key < 100) Sfx.Play2D(Sfx.Id.Ping, 0.45f);
+        }
+
+        bool on_ = color != OrbOff;
+        // Saturated colour with a modest glow keeps the hue strong (a big glow washes colours out to white).
+        signalOrb.sharedMaterial = on_ ? RuntimeArt.Glow(color, 1.6f) : RuntimeArt.Lit(OrbOff);
+        signalOrb.transform.localScale = Vector3.one * (on_ ? 1.9f : 1.5f);
+        signalLight.color = on_ ? color : Color.white;
+        signalLight.intensity = on_ ? 4f : 0.4f;
+        if (orbCounter != null) orbCounter.SetText(counter, on_ ? color : Color.white);
+        signalStatus = status;
     }
 
     // The progress text, such as "Rings 2 / 5".

@@ -1,14 +1,15 @@
 using UnityEngine;
 
-// Animated lava: scrolling procedural texture, pulsing glow, rising embers and a low rumble that gets louder
-// as the local camera gets closer to the surface. Purely visual; deaths are detected by Level1Course.
+// Animated lava: scrolling procedural texture, pulsing glow and rising embers. No ambient sound (the old looping
+// rumble sounded like static). Purely visual; deaths are detected by Level1Course.
 [RequireComponent(typeof(Renderer))]
 public sealed class LavaSurface : MonoBehaviour
 {
     public float scrollSpeed = 0.025f;
     public float tiling = 18f;
     public bool embers = true;
-    public bool ambience = true;
+    // Unused: the looping rumble sounded like static and was removed. Kept so saved scenes still load cleanly.
+    public bool ambience = false;
     private static Texture2D sharedTexture;
     private Material material;
     private AudioSource rumble;
@@ -31,12 +32,7 @@ public sealed class LavaSurface : MonoBehaviour
         if (material.HasProperty("_BaseMap")) material.SetTextureScale("_BaseMap", material.mainTextureScale);
         material.EnableKeyword("_EMISSION");
         if (embers) CreateEmbers(rend.bounds);
-        if (ambience)
-        {
-            rumble = gameObject.AddComponent<AudioSource>();
-            rumble.clip = Sfx.Get(Sfx.Id.Rumble); rumble.loop = true; rumble.spatialBlend = 0; rumble.volume = 0;
-            rumble.Play();
-        }
+        // No ambient loop: the generated rumble sounded like static. Scenes saved with `ambience` on stay silent too.
     }
 
     // Every frame: slide the texture so the lava looks like it flows, and pulse the glow.

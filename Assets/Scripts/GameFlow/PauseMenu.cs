@@ -210,7 +210,7 @@ public sealed class PauseMenu : MonoBehaviour
         int players = NetworkManager.Singleton.ConnectedClientsIds.Count;
         if (botsSwitch.isOn != BotCrew.Fill) botsSwitch.SetIsOnWithoutNotify(BotCrew.Fill);
         int bots = BotCrew.WantedFor(level.players, players);
-        levelsNote.text = bots > 0 ? (bots == 1 ? "1 bot" : bots + " bots") + " will play with you. They hold the plates and cranks you need. " +
+        levelsNote.text = bots > 0 ? (bots == 1 ? "1 bot" : bots + " bots") + " will follow you and only do what you tell them. " +
                 GameKeys.Name(GameKeys.Action.Command) + " on one: wait, or follow."
             : level.minPlayers > players ? "Needs at least " + level.minPlayers + " players. You have " + players + "." : "";
         levelsNote.color = bots > 0 ? UiKit.Accent : UiKit.Warn;

@@ -16,7 +16,7 @@ public sealed class GhostPuzzleManager : NetworkBehaviour
     public const int RingCount = 5, SwitchCount = 4, SequenceLength = 5, WispCount = 6;
     public const float RingRadius = 2.4f, TouchRadius = 2.7f, WispReachUpDown = 3.4f, SwitchRange = 7.5f, SwitchAimDegrees = 14f;
     public static readonly Color[] SwitchColors =
-        { new Color(1f, 0.25f, 0.25f), new Color(0.25f, 1f, 0.4f), new Color(0.3f, 0.55f, 1f), new Color(1f, 0.85f, 0.2f) };
+        { new Color(1f, 0.05f, 0.05f), new Color(0.05f, 1f, 0.15f), new Color(0.1f, 0.35f, 1f), new Color(1f, 0.85f, 0f) };
     public static readonly string[] SwitchNames = { "red", "green", "blue", "yellow" };
 
     [Header("Which tasks this level gives its ghosts")]
