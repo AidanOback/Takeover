@@ -186,7 +186,7 @@ public sealed class TitleScreen : MonoBehaviour
             "You become a ghost. Finish the ghost task to take your body back.\n\n" +
             "<b>IF YOU SPOT IT</b>\n" +
             "Shove the possessed body off the edge and its player is free again, back on solid ground. Shove the wrong person and the whole team starts over. " +
-            "Or <b>accuse</b> them while someone is possessed: look at them and press the Accuse key. If everyone agrees and you're right, the AI is cast out. If you're wrong, accusations lock for a while. " +
+            "Or <b>accuse</b> them while someone is possessed: look at them and press the Accuse key. If you're right, the AI is cast out. Right or wrong, nobody can accuse again for a minute, so make it count. " +
             "In <b>hard mode</b> nobody is told when a possession starts, and you can accuse at any time.\n\n" +
             "<b>WORKING TOGETHER</b>\n" +
             "Plates, cranks and bridges need several of you at once. A <b>weight stone</b> can hold a plate down for you. " +

@@ -280,34 +280,29 @@ public sealed class PlayerGameplay : NetworkBehaviour
     }
 
     // ---------------- accusations (see Accusations.cs) ----------------
-    // Look at a teammate and press Accuse to accuse them of being possessed; press it at nobody to take it back.
+    // Look at a teammate and press Accuse to accuse them of being possessed. One try, then a team-wide cooldown.
     private string UpdateAccuse()
     {
         var course = Level1Course.Instance;
         if (course == null || !course.IsSpawned || course.Finished || !Accusations.Open) return "";
         var aimed = Accusations.Aimed(view, transform);
-        ulong current = Accusations.TargetOf(course, Me);
+        if (aimed == null) return "";
         string key = GameKeys.Name(GameKeys.Action.Accuse);
         bool pressed = GameKeys.Pressed(GameKeys.Action.Accuse);
         if (Accusations.Locked(course, out float left))
         {
             if (pressed) Sfx.Play2D(Sfx.Id.Error, 0.4f);
-            return aimed != null ? key + "   accusations locked (" + Mathf.CeilToInt(left) + "s)" : "";
-        }
-        if (aimed == null)
-        {
-            if (pressed && current != ulong.MaxValue) { AccuseServerRpc(ulong.MaxValue); Sfx.Play2D(Sfx.Id.UiClick, 0.5f); }
-            return "";
+            return key + "   next accusation in " + Mathf.CeilToInt(left) + "s";
         }
         var body = aimed.GetComponent<NetworkObject>();
         if (body == null) return "";
         ulong target = Team.IdOf(body);
         if (pressed)
         {
-            AccuseServerRpc(target == current ? ulong.MaxValue : target);
+            AccuseServerRpc(target);
             Sfx.Play2D(Sfx.Id.UiClick, 0.5f);
         }
-        return key + (target == current ? "   take back accusation" : "   accuse " + Level1Course.NameOf(target));
+        return key + "   accuse " + Level1Course.NameOf(target);
     }
 
     [ServerRpc]

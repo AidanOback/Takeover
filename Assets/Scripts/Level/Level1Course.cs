@@ -70,8 +70,7 @@ public sealed class Level1Course : NetworkBehaviour
     public readonly NetworkVariable<float> FinishSeconds = new NetworkVariable<float>(0);
     public readonly NetworkVariable<GameState> State = new NetworkVariable<GameState>(GameState.Playing);
     public readonly NetworkVariable<byte> PlayerCount = new NetworkVariable<byte>(1);
-    // Accusations (see Accusations.cs): AccuseFrom[i] is accusing AccuseTo[i] (team ids).
-    public NetworkList<ulong> AccuseFrom, AccuseTo;
+    // Accusations (see Accusations.cs): nobody can accuse again until this server time.
     public readonly NetworkVariable<double> AccuseLockedUntil = new NetworkVariable<double>(0);
 
     public bool Finished => IsSpawned && State.Value != GameState.Playing;
@@ -125,8 +124,6 @@ public sealed class Level1Course : NetworkBehaviour
     private void Awake()
     {
         Instance = this;
-        AccuseFrom = new NetworkList<ulong>();
-        AccuseTo = new NetworkList<ulong>();
         if (devices == null) devices = new CoopDevice[0];
         if (bridges == null) bridges = new CoopBridge[0];
         if (sockets == null) sockets = new CubeSocket[0];
@@ -258,7 +255,7 @@ public sealed class Level1Course : NetworkBehaviour
                 vaultDoor.gameObject.SetActive(true);
             }
         }
-        if (IsServer) { ServerUpdate(); Accusations.ServerTick(this); }
+        if (IsServer) ServerUpdate();
         GameHud.Status(Accusations.StatusLine(this));
     }
 
@@ -560,22 +557,23 @@ public sealed class Level1Course : NetworkBehaviour
         GameHud.Toast(me ? "You fell" : NameOf(clientId) + " fell", 1);
     }
 
-    // Everyone: the team agreed on an accusation. `caught`: the accused really was possessed.
+    // Everyone: someone made an accusation. `caught`: the accused really was possessed.
     [Rpc(SendTo.ClientsAndHost)]
-    public void AccusationVerdictRpc(bool caught, ulong accused)
+    public void AccusationVerdictRpc(bool caught, ulong accuser, ulong accused)
     {
-        string name = NameOf(accused);
+        string name = NameOf(accused), by = NameOf(accuser);
+        int cooldown = Mathf.RoundToInt(Accusations.CooldownSeconds);
         if (caught)
         {
             GameHud.Big("CAUGHT!", UiKit.Accent, 2.5f);
-            GameHud.Announce(name + " was possessed. The AI has been cast out.", 4f, 0);
+            GameHud.Announce(by + " was right: " + name + " was possessed. The AI has been cast out.", 4f, 0);
             GameHud.Flash(new Color(0.4f, 1f, 0.7f, 0.35f));
             Sfx.Play2D(Sfx.Id.Fanfare, 0.6f);
         }
         else
         {
             GameHud.Big("WRONG", UiKit.Danger, 2.5f);
-            GameHud.Announce(name + " was innocent. Accusations are locked for " + Mathf.RoundToInt(Accusations.LockSeconds) + " seconds.", 4f, 2);
+            GameHud.Announce(by + " accused " + name + ", who was innocent. Nobody can accuse for " + cooldown + " seconds.", 4f, 2);
             GameHud.Flash(new Color(1f, 0.2f, 0.15f, 0.35f));
             Sfx.Play2D(Sfx.Id.Error, 0.8f);
         }
